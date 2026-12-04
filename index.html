@@ -1,0 +1,1424 @@
+<!DOCTYPE html>
+<html lang="ms" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UJIAN PERTENGAHAN SEMESTER - DTP1183 ULUM QURAN</title>
+    <!-- Pustaka jsPDF & html2canvas rasmi untuk sokongan penuh Bahasa Arab dalam PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- PapaParse untuk parsing CSV dari Google Sheets -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        :root {
+            --primary: #0d9488;
+            --primary-dark: #0f766e;
+            --secondary: #f0fdf4;
+            --accent: #14b8a6;
+            --text-dark: #1f2937;
+            --text-light: #4b5563;
+            --bg-gradient: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+            --card-bg: #ffffff;
+            --success: #22c55e;
+            --error: #ef4444;
+            --border-radius: 16px;
+            --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        body {
+            background: var(--bg-gradient);
+            color: var(--text-dark);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 750px;
+            background: var(--card-bg);
+            border-radius: var(--border-radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+            position: relative;
+            animation: fadeIn 0.5s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        header {
+            background: var(--primary);
+            color: white;
+            padding: 20px;
+            text-align: center;
+            position: relative;
+        }
+
+        header h1 {
+            font-size: 1.05rem;
+            margin-bottom: 4px;
+            font-weight: 700;
+            line-height: 1.4;
+        }
+
+        .screen {
+            padding: 24px;
+            display: none;
+        }
+
+        .screen.active {
+            display: block;
+            animation: slideIn 0.4s ease-out;
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(20px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
+        .instruction-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-left: 4px solid var(--primary);
+            padding: 14px 16px;
+            border-radius: 8px;
+            margin-bottom: 18px;
+            color: var(--text-dark);
+            font-size: 0.88rem;
+            line-height: 1.6;
+        }
+
+        .instruction-box ol {
+            margin-right: 0;
+            margin-left: 0;
+            padding-right: 0;
+			padding-left: 1rem;
+        }
+
+        .instruction-box li {
+            margin-bottom: 6px;
+        }
+
+        .lock-box {
+            background: #fff7ed;
+            border: 1px solid #fed7aa;
+            border-left: 4px solid #f97316;
+            padding: 14px 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+        }
+
+        .lock-title {
+            font-weight: 700;
+            color: #9a3412;
+            margin-bottom: 6px;
+            font-size: 0.95rem;
+        }
+
+        .lock-desc {
+            color: #7c2d12;
+            font-size: 0.85rem;
+            margin-bottom: 10px;
+            line-height: 1.5;
+        }
+
+        .lock-error {
+            margin-top: 10px;
+            color: #b91c1c;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .load-status {
+            margin-top: 10px;
+            font-size: 0.85rem;
+            color: var(--text-light);
+            text-align: center;
+        }
+
+        .form-group {
+            margin-bottom: 14px;
+        }
+
+        .form-group label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 6px;
+            color: var(--text-dark);
+            font-size: 0.9rem;
+        }
+
+        .required-star {
+            color: var(--error);
+            margin-left: 3px;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 11px 14px;
+            border: 2px solid #e5e7eb;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            transition: all 0.3s;
+        }
+
+        .form-group input:focus {
+            border-color: var(--primary);
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15);
+        }
+
+        .form-group input:disabled {
+            background-color: #f3f4f6;
+            color: var(--text-light);
+            cursor: not-allowed;
+        }
+
+        .btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            border-radius: 8px;
+            cursor: pointer;
+            width: 100%;
+            transition: background 0.3s, transform 0.1s;
+            box-shadow: 0 4px 12px rgba(13, 148, 136, 0.2);
+            margin-top: 8px;
+        }
+
+        .btn:hover {
+            background: var(--primary-dark);
+        }
+
+        .btn:active {
+            transform: scale(0.98);
+        }
+
+        .btn-secondary {
+            background: #3b82f6;
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
+            margin-bottom: 8px;
+        }
+
+        .btn-secondary:hover {
+            background: #2563eb;
+        }
+
+        .btn-secondary:disabled {
+            background: #9ca3af;
+            box-shadow: none;
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+
+        .quiz-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 14px;
+            border-bottom: 2px solid #f3f4f6;
+            padding-bottom: 10px;
+        }
+
+        .question-counter {
+            font-weight: 600;
+            color: var(--text-light);
+            font-size: 0.85rem;
+        }
+
+        .timer-container {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-weight: 700;
+            color: var(--error);
+            background: #fef2f2;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+        }
+
+        .score-tracker {
+            font-weight: 600;
+            color: var(--primary);
+            background: #f0fdf4;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+        }
+
+        .progress-bar-container {
+            width: 100%;
+            height: 6px;
+            background: #e5e7eb;
+            border-radius: 3px;
+            margin-bottom: 16px;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            background: var(--primary);
+            width: 0%;
+            transition: width 0.4s ease;
+        }
+
+        .question-text {
+            font-size: 1.15rem;
+            font-weight: 700;
+            margin-bottom: 16px;
+            line-height: 1.6;
+            color: var(--text-dark);
+            text-align: right;
+            direction: rtl;
+        }
+
+        .options-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 16px;
+            direction: rtl;
+        }
+
+        .option-btn {
+            background: #f8fafc;
+            border: 2px solid #e2e8f0;
+            padding: 12px 14px;
+            border-radius: 10px;
+            text-align: right;
+            font-size: 1rem;
+            color: var(--text-dark);
+            cursor: pointer;
+            transition: all 0.2s;
+            font-weight: 500;
+        }
+
+        .option-btn.correct {
+            background: #dcfce7 !important;
+            border-color: var(--success) !important;
+            color: #166534 !important;
+            font-weight: 600;
+        }
+
+        .option-btn.incorrect {
+            background: #fee2e2 !important;
+            border-color: var(--error) !important;
+            color: #991b1b !important;
+        }
+
+        .option-btn:disabled {
+            cursor: default;
+        }
+
+        .feedback-box {
+            background: #f8fafc;
+            border-left: 4px solid var(--primary);
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 14px;
+            display: none;
+            direction: rtl;
+            text-align: right;
+        }
+
+        .feedback-box h4 {
+            margin-bottom: 4px;
+            font-size: 0.9rem;
+        }
+
+        .feedback-box p {
+            font-size: 0.85rem;
+            color: var(--text-light);
+            line-height: 1.4;
+        }
+
+        .next-btn-container {
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        .next-btn {
+            display: none;
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: background 0.3s;
+        }
+
+        .next-btn:hover {
+            background: var(--primary-dark);
+        }
+
+        .result-header {
+            text-align: center;
+            margin-bottom: 16px;
+        }
+
+        .result-header h2 {
+            font-size: 1.5rem;
+            color: var(--primary);
+            margin-bottom: 4px;
+        }
+
+        .score-circle {
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            background: var(--secondary);
+            border: 5px solid var(--primary);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            margin: 0 auto 14px auto;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+        }
+
+        .score-circle span.score-val {
+            font-size: 1.6rem;
+            font-weight: 700;
+            color: var(--primary);
+        }
+
+        .score-circle span.score-total {
+            font-size: 0.75rem;
+            color: var(--text-light);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        .stat-card {
+            background: #f8fafc;
+            padding: 10px;
+            border-radius: 8px;
+            text-align: center;
+            border: 1px solid #e2e8f0;
+        }
+
+        .stat-card h4 {
+            font-size: 0.78rem;
+            color: var(--text-light);
+            margin-bottom: 2px;
+        }
+
+        .stat-card p {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-dark);
+        }
+
+        .motivation-msg {
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            padding: 12px;
+            border-radius: 8px;
+            text-align: center;
+            color: #166534;
+            font-weight: 600;
+            margin-bottom: 14px;
+            font-size: 0.9rem;
+        }
+
+        .drive-notice {
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            padding: 10px 12px;
+            border-radius: 8px;
+            text-align: center;
+            color: #1e40af;
+            font-size: 0.82rem;
+            margin-bottom: 14px;
+            line-height: 1.4;
+        }
+
+        .drive-notice a {
+            color: #2563eb;
+            font-weight: bold;
+            text-decoration: underline;
+        }
+
+        .high-score-banner {
+            text-align: center;
+            font-size: 0.85rem;
+            color: var(--text-light);
+            margin-bottom: 12px;
+        }
+
+        .student-info-display {
+            background: #f1f5f9;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            color: var(--text-light);
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .summary-container {
+            max-height: 220px;
+            overflow-y: auto;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 16px;
+            background: #f8fafc;
+            text-align: right;
+            direction: rtl;
+        }
+
+        .summary-item {
+            padding: 8px;
+            border-bottom: 1px solid #e5e7eb;
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }
+
+        .summary-item:last-child {
+            border-bottom: none;
+        }
+
+        .summary-correct {
+            color: var(--success);
+            font-weight: 600;
+        }
+
+        .summary-incorrect {
+            color: var(--error);
+            font-weight: 600;
+        }
+
+        /* Templat Tersembunyi untuk Penjanaan PDF Cetakan Imej Bahasa Arab Penuh */
+        #pdf-template {
+            position: absolute;
+            left: -9999px;
+            top: 0;
+            width: 800px;
+            background: #ffffff;
+            color: #000000;
+            padding: 30px;
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            direction: rtl;
+            text-align: right;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>UJIAN PERTENGAHAN SEMESTER<br>DTP1183 ULUM QURAN<br>SEMESTER MEI 2026/OKTOBER 2026</h1>
+    </header>
+
+    <!-- Skrin Pendaftaran Pelajar -->
+    <div id="screen-register" class="screen active">
+        <div class="instruction-box">
+            📋 <strong>Arahan Kuiz:</strong>
+            <ol>
+                <li>Sila masukkan Nama Penuh, Nombor Matrik dan Nama Kelas anda dengan lengkap.</li>
+                <li>Ujian ini mengandungi 40 soalan pilihan berganda berdasarkan modul pembelajaran yang ditetapkan.</li>
+                <li>Setiap soalan mempunyai had masa menjawab selama 180 saat (3 minit) sebelum beralih ke soalan seterusnya secara automatik.</li>
+                <li>Selepas selesai menjawab, butang muat turun skrip jawapan PDF akan diaktifkan untuk simpanan anda.</li>
+            </ol>
+        </div>
+
+        <div id="lock-box" class="lock-box" style="display:none;">
+            <div class="lock-title">🔒 Akses Ujian Dilindungi</div>
+            <p class="lock-desc">Sila masukkan kata laluan yang diberikan oleh pensyarah untuk meneruskan.</p>
+            <div class="form-group" style="margin-bottom:10px;">
+                <label for="quiz-password">Kata Laluan<span class="required-star">*</span></label>
+                <input type="password" id="quiz-password" placeholder="Masukkan kata laluan" autocomplete="off">
+            </div>
+            <button class="btn" id="unlock-btn" type="button" onclick="unlockQuiz()">Buka Akses</button>
+            <p id="lock-error" class="lock-error" style="display:none;">Kata laluan tidak sah. Sila cuba lagi.</p>
+        </div>
+
+        <div id="register-form" style="display:none;">
+            <div class="form-group">
+                <label for="student-name">Nama Penuh<span class="required-star">*</span></label>
+                <input type="text" id="student-name" placeholder="Contoh: ALI BIN ABU" required>
+            </div>
+            <div class="form-group">
+                <label for="student-matric">Nombor Matrik<span class="required-star">*</span></label>
+                <input type="text" id="student-matric" placeholder="Contoh: DTP230101" required>
+            </div>
+            <div class="form-group">
+                <label for="student-class">Nama Kelas<span class="required-star">*</span></label>
+                <input type="text" id="student-class" placeholder="Contoh: K6" required>
+            </div>
+            <div class="form-group">
+                <label for="student-subject">Kod Subjek</label>
+                <input type="text" id="student-subject" value="DTP1183-ULUM QURAN" disabled>
+            </div>
+            <button class="btn" id="start-btn" onclick="startQuiz()">Mula Kuiz</button>
+            <p id="load-status" class="load-status" style="display:none;"></p>
+        </div>
+    </div>
+
+    <!-- Skrin Kuiz Interaktif -->
+    <div id="screen-quiz" class="screen">
+        <div class="student-info-display">
+            <span id="disp-name">Nama: -</span>
+            <span id="disp-matric">Matrik: -</span>
+            <span id="disp-class">Kelas: -</span>
+            <span id="disp-subject">Subjek: DTP1183-ULUM QURAN</span>
+        </div>
+
+        <div class="quiz-header">
+            <div class="question-counter" id="question-counter">Soalan 1 / 40</div>
+            <div class="score-tracker" id="score-tracker">Markah: 0 / 20</div>
+            <div class="timer-container">
+                ⏱️ <span id="timer">180</span>s
+            </div>
+        </div>
+
+        <div class="progress-bar-container">
+            <div class="progress-bar" id="progress-bar"></div>
+        </div>
+
+        <div class="question-text" id="question-text">
+            Soalan sedang dimuatkan...
+        </div>
+
+        <div class="options-grid" id="options-grid">
+            <!-- Pilihan jawapan -->
+        </div>
+
+        <div class="feedback-box" id="feedback-box">
+            <h4 id="feedback-title">Penerangan</h4>
+            <p id="feedback-desc">Penerangan jawapan...</p>
+        </div>
+
+        <div class="next-btn-container">
+            <button class="next-btn" id="next-btn" onclick="nextQuestion()">Seterusnya ➔</button>
+        </div>
+    </div>
+
+    <!-- Skrin Keputusan Akhir -->
+    <div id="screen-result" class="screen">
+        <div class="result-header">
+            <h2>Tahniah, Kuiz Selesai!</h2>
+            <p>Keputusan ujian anda telah dijana</p>
+        </div>
+
+        <div class="score-circle">
+            <span class="score-val" id="final-score-val">0</span>
+            <span class="score-total">/ 20 Markah</span>
+        </div>
+
+        <div class="high-score-banner" id="high-score-text">
+            Skor Tertinggi: 0 / 20
+        </div>
+
+        <div class="motivation-msg" id="motivation-msg">
+            Prestasi yang cemerlang! Teruskan usaha.
+        </div>
+
+        <div class="drive-notice" id="drive-notice-box">
+            📁 Sila muat turun skrip jawapan PDF di bawah dan muat naik ke pautan Google Drive pensyarah:<br>
+            <a id="drive-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">Pautan Google Drive Penghantaran</a>
+            <span id="drive-link-missing" style="color:#6b7280;">Pautan Google Drive belum disediakan.</span>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h4>Peratusan</h4>
+                <p id="stat-percentage">0%</p>
+            </div>
+            <div class="stat-card">
+                <h4>Betul</h4>
+                <p id="stat-correct">0 / 40</p>
+            </div>
+            <div class="stat-card">
+                <h4>Salah</h4>
+                <p id="stat-incorrect">0 / 40</p>
+            </div>
+            <div class="stat-card">
+                <h4>Masa Diambil</h4>
+                <p id="stat-time">0m 0s</p>
+            </div>
+        </div>
+
+        <h4 style="font-size: 0.9rem; margin-bottom: 6px; text-align: right; direction: rtl;">Ringkasan Jawapan (Format Bahasa Arab):</h4>
+        <div class="summary-container" id="summary-container">
+            <!-- Ringkasan jawapan pelajar -->
+        </div>
+
+        <button class="btn btn-secondary" id="download-pdf-btn" disabled onclick="downloadResultPDF()">🔒 Sila Jawab Kesemua Soalan Terlebih Dahulu Untuk Muat Turun PDF</button>
+    </div>
+</div>
+
+<!-- Elemen Tersembunyi untuk Dijadikan Dokumen PDF Lengkap Imej Bahasa Arab -->
+<div id="pdf-template">
+    <div style="text-align: center; border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 15px;">
+        <h2 id="pdf-title" style="color: #0d9488; font-size: 18px; margin-bottom: 5px;">سكريب الإجابة - امتحان منتصف الفصل الدراسي (DTP1183 ULUM QURAN)</h2>
+        <p style="font-size: 12px; color: #555;">الفصل الدراسي: مايو 2026 / أكتوبر 2026</p>
+    </div>
+    <div style="background: #f8fafc; padding: 12px; border-radius: 8px; margin-bottom: 15px; font-size: 13px; line-height: 1.6;">
+        <div><strong>اسم الطالب:</strong> <span id="pdf-student-name">-</span></div>
+        <div><strong>رقم القيد (Matrik):</strong> <span id="pdf-student-matric">-</span></div>
+        <div><strong>القسم / الفصل (Kelas):</strong> <span id="pdf-student-class">-</span></div>
+        <div id="pdf-subject"><strong>رمز المادة:</strong> DTP1183 ULUM QURAN</div>
+        <div><strong>الدرجة الكلية:</strong> <span id="pdf-student-score">-</span> / 20 (<span id="pdf-student-percentage">-</span>%)</div>
+        <div><strong>الإجابات الصحيحة:</strong> <span id="pdf-correct-count">-</span> | <strong>الخاطئة:</strong> <span id="pdf-incorrect-count">-</span> | <strong>الوقت المستغرق:</strong> <span id="pdf-time-taken">-</span></div>
+    </div>
+    <h3 style="font-size: 15px; margin-bottom: 10px; border-bottom: 1px solid #ddd; padding-bottom: 5px;">ملخص الأسئلة والإجابات:</h3>
+    <div id="pdf-questions-list">
+        <!-- Senarai soalan penuh dijana secara dinamik -->
+    </div>
+</div>
+
+<script>
+    // =========================
+    // DATA: Muat dari Google Sheets (CSV publish)
+    // =========================
+    const SHEET_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSJDFPYAUOzGc5pnxW-KQZAIXGacIa5OKTwNPynDSrAd0O57rKC1imKz-bTyYIdTyuvyQ8kT7qiBK3p/pub';
+    const SHEET_TAJUK_GID = '0';
+    const SHEET_SOALAN_GID = '400525730';
+
+    let rawQuestions = [];
+    let quizConfig = {
+        kod: 'DTP1183',
+        subjek: 'ULUM QURAN',
+        semester: 'MEI / OKTOBER 2026',
+        maxTime: 180,
+        driveLink: '',
+        password: ''
+    };
+
+    let isUnlocked = false;
+    let dataLoadPromise = null;
+
+    function csvToObjects(text) {
+        if (typeof Papa === 'undefined') {
+            throw new Error('PapaParse tidak dimuatkan.');
+        }
+        const result = Papa.parse(text, {
+            header: true,
+            skipEmptyLines: true,
+            transformHeader: (h) => String(h || '').trim().toLowerCase(),
+            transform: (v) => typeof v === 'string' ? v.trim() : v
+        });
+
+        if (result.errors && result.errors.length) {
+            console.warn('PapaParse warnings:', result.errors);
+        }
+        return (result.data || []).filter(row => row && Object.values(row).some(v => String(v ?? '').trim() !== ''));
+    }
+
+    function applyQuizConfig(cfgRows) {
+        if (!cfgRows.length) return;
+        const cfg = cfgRows[0];
+        quizConfig.kod = (cfg.kod || cfg.code || quizConfig.kod).trim();
+        quizConfig.subjek = (cfg.subjek || quizConfig.subjek).trim();
+        quizConfig.semester = (cfg.semester || quizConfig.semester).trim();
+        const t = parseInt(cfg.max_time, 10);
+        if (!Number.isNaN(t) && t > 0) quizConfig.maxTime = t;
+
+        // Password lock (optional column: pw). If empty, quiz is not locked.
+        quizConfig.password = (cfg.pw || cfg.password || cfg.kata_laluan || '').trim();
+
+        // Auto-load Google Apps Script webhook URL from sheet config (optional column: link_sheets)
+        const sheetLink = (cfg.link_sheets || cfg.link_sheet || cfg.script_url || cfg.webhook_url || '').trim();
+        if (sheetLink) {
+            scriptURL = sheetLink;
+            localStorage.setItem('google_sheets_webhook_url', scriptURL);
+        }
+
+        // Auto-load Google Drive submission link from sheet config (optional column: link_gdrive)
+        const driveLink = (cfg.link_gdrive || cfg.link_drive || cfg.gdrive_link || cfg.drive_link || '').trim();
+        quizConfig.driveLink = driveLink;
+        const driveAnchor = document.getElementById('drive-link');
+        const driveMissing = document.getElementById('drive-link-missing');
+        if (driveAnchor && driveMissing) {
+            if (driveLink) {
+                driveAnchor.href = driveLink;
+                driveAnchor.style.display = 'inline';
+                driveMissing.style.display = 'none';
+            } else {
+                driveAnchor.removeAttribute('href');
+                driveAnchor.style.display = 'none';
+                driveMissing.style.display = 'inline';
+            }
+        }
+
+        // Gabungkan kod + subjek dari sheet.
+        // Masih menyokong sheet lama yang meletakkan kod terus di dalam lajur subjek.
+        let subjectText = quizConfig.subjek.replace(/\s+/g, ' ').trim();
+        const kod = quizConfig.kod.replace(/\s+/g, ' ').trim();
+        if (kod && !subjectText.toUpperCase().startsWith(kod.toUpperCase())) {
+            subjectText = `${kod} ${subjectText}`;
+        }
+        studentData.subject = subjectText.trim();
+
+        const headerEl = document.querySelector('header h1');
+        if (headerEl) {
+            headerEl.innerHTML = `UJIAN PERTENGAHAN SEMESTER<br>${escapeHtml(studentData.subject)}<br>SEMESTER ${escapeHtml(quizConfig.semester)}`;
+        }
+        const subjectInput = document.getElementById('student-subject');
+        if (subjectInput) subjectInput.value = studentData.subject;
+        const dispSubject = document.getElementById('disp-subject');
+        if (dispSubject) dispSubject.innerText = `Subjek: ${studentData.subject}`;
+        const pdfTitle = document.getElementById('pdf-title');
+        if (pdfTitle) pdfTitle.textContent = `سكريب الإجابة - امتحان منتصف الفصل الدراسي (${studentData.subject})`;
+        // Update PDF template static subject text
+        const pdfSubj = document.getElementById('pdf-subject');
+        if (pdfSubj) pdfSubj.innerHTML = `<strong>رمز المادة:</strong> ${escapeHtml(studentData.subject)}`;
+        document.title = `UJIAN PERTENGAHAN SEMESTER - ${studentData.subject}`;
+    }
+
+    function escapeHtml(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function normalizeQuestionRow(row) {
+        const q = (row.soalan || '').trim();
+        const options = [row.pilihan_1, row.pilihan_2, row.pilihan_3, row.pilihan_4].map(v => (v || '').trim());
+        const explanation = (row.keterangan || '').trim();
+        let correct = parseInt(row.jawapan, 10);
+        if (Number.isNaN(correct)) return null;
+        // Sheet uses 1-based answer (1-4); convert to 0-based
+        if (correct >= 1 && correct <= 4) correct = correct - 1;
+        if (!q || options.some(o => !o) || correct < 0 || correct > 3) return null;
+        return { q, options, correct, explanation };
+    }
+
+    function fetchSheetObjects(gid) {
+        const url = `${SHEET_BASE}?gid=${encodeURIComponent(gid)}&single=true&output=csv`;
+        const proxied = (proxyUrl) => `${proxyUrl}${encodeURIComponent(url)}`;
+
+        const tryParse = (targetUrl) => new Promise((resolve, reject) => {
+            if (typeof Papa === 'undefined') {
+                reject(new Error('PapaParse tidak dimuatkan.'));
+                return;
+            }
+            Papa.parse(targetUrl, {
+                download: true,
+                header: true,
+                skipEmptyLines: true,
+                transformHeader: (h) => String(h || '').trim().toLowerCase(),
+                transform: (v) => typeof v === 'string' ? v.trim() : v,
+                complete: (results) => {
+                    if (results.errors && results.errors.length) {
+                        console.warn('PapaParse warnings:', results.errors);
+                    }
+                    const rows = (results.data || []).filter(row => row && Object.values(row).some(v => String(v ?? '').trim() !== ''));
+                    if (!rows.length) {
+                        reject(new Error('CSV kosong / tidak sah.'));
+                        return;
+                    }
+                    resolve(rows);
+                },
+                error: (err) => reject(err)
+            });
+        });
+
+        const candidates = [
+            url,
+            proxied('https://api.allorigins.win/raw?url='),
+            proxied('https://corsproxy.io/?url=')
+        ];
+
+        return (async () => {
+            let lastErr = null;
+            for (const candidate of candidates) {
+                try {
+                    return await tryParse(candidate);
+                } catch (err) {
+                    lastErr = err;
+                    console.warn('Gagal muat CSV, cuba fallback:', candidate, err);
+                }
+            }
+            throw lastErr || new Error('Gagal memuatkan CSV.');
+        })();
+    }
+
+    function setStartButtonState() {
+        const startBtn = document.getElementById('start-btn');
+        if (!startBtn) return;
+        const ready = rawQuestions.length > 0;
+        startBtn.disabled = !ready;
+        startBtn.textContent = ready ? 'Mula Kuiz' : 'Soalan belum sedia';
+    }
+
+    function setLoadStatus(message, show = true) {
+        const el = document.getElementById('load-status');
+        if (!el) return;
+        el.textContent = message || '';
+        el.style.display = show && message ? 'block' : 'none';
+    }
+
+    function getUnlockStorageKey() {
+        return `quiz_unlocked_${quizConfig.kod.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}_${quizConfig.semester.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
+    }
+
+    function hasValidUnlock() {
+        if (!quizConfig.password) return true;
+        try {
+            return localStorage.getItem(getUnlockStorageKey()) === '1';
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function markUnlocked() {
+        isUnlocked = true;
+        try {
+            if (quizConfig.password) localStorage.setItem(getUnlockStorageKey(), '1');
+        } catch (e) {
+            // Abaikan jika storage tidak tersedia
+        }
+        const lockBox = document.getElementById('lock-box');
+        const form = document.getElementById('register-form');
+        if (lockBox) lockBox.style.display = 'none';
+        if (form) form.style.display = 'block';
+    }
+
+    function showLock() {
+        isUnlocked = false;
+        const lockBox = document.getElementById('lock-box');
+        const form = document.getElementById('register-form');
+        const err = document.getElementById('lock-error');
+        if (lockBox) lockBox.style.display = 'block';
+        if (form) form.style.display = 'none';
+        if (err) err.style.display = 'none';
+    }
+
+    async function unlockQuiz() {
+        const input = document.getElementById('quiz-password');
+        const err = document.getElementById('lock-error');
+        const btn = document.getElementById('unlock-btn');
+        const entered = (input?.value || '').trim();
+
+        if (!entered) {
+            if (err) { err.textContent = 'Sila masukkan kata laluan.'; err.style.display = 'block'; }
+            return;
+        }
+
+        if (btn) { btn.disabled = true; btn.textContent = 'Menyemak...'; }
+        if (err) err.style.display = 'none';
+
+        try {
+            // Pastikan config (termasuk pw) sudah dimuatkan
+            if (!dataLoadPromise) dataLoadPromise = loadQuizData();
+            await dataLoadPromise;
+
+            if (!quizConfig.password) {
+                // Tiada password ditetapkan, buka terus
+                markUnlocked();
+                return;
+            }
+
+            if (entered === quizConfig.password) {
+                markUnlocked();
+                if (input) input.value = '';
+            } else {
+                if (err) { err.textContent = 'Kata laluan tidak sah. Sila cuba lagi.'; err.style.display = 'block'; }
+            }
+        } catch (e) {
+            if (err) { err.textContent = 'Gagal menyemak kata laluan. Sila cuba lagi.'; err.style.display = 'block'; }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Buka Akses'; }
+        }
+    }
+
+    async function loadQuizData() {
+        const startBtn = document.getElementById('start-btn');
+        const originalBtnText = startBtn ? startBtn.textContent : 'Mula Kuiz';
+        if (startBtn) { startBtn.disabled = true; startBtn.textContent = 'Memuatkan soalan...'; }
+        setLoadStatus('Memuatkan soalan dan tetapan...');
+
+        try {
+            const [cfgRows, qRows] = await Promise.all([
+                fetchSheetObjects(SHEET_TAJUK_GID),
+                fetchSheetObjects(SHEET_SOALAN_GID)
+            ]);
+
+            applyQuizConfig(cfgRows);
+
+            // Kunci halaman jika pw ditetapkan dan belum dibuka pada peranti ini
+            if (quizConfig.password && !hasValidUnlock()) {
+                showLock();
+            } else {
+                markUnlocked();
+            }
+
+            const parsed = qRows.map(normalizeQuestionRow).filter(Boolean);
+            if (!parsed.length) throw new Error('Tiada soalan sah ditemui dalam Google Sheets.');
+            rawQuestions = parsed;
+            setLoadStatus('');
+        } catch (err) {
+            console.error('Gagal memuatkan data kuiz:', err);
+            rawQuestions = [];
+            const isFile = window.location.protocol === 'file:';
+            const hint = isFile
+                ? 'Anda sedang buka fail secara terus (file://). Jalankan server tempatan (contoh: python -m http.server) kemudian buka melalui http://localhost:8000/.'
+                : 'Sila semak sambungan internet, pastikan Google Sheet telah diterbitkan (Publish to web), dan format lajur adalah betul.';
+            setLoadStatus('Gagal memuatkan data. ' + hint, true);
+            alert('Gagal memuatkan soalan dari Google Sheets.\n\n' + hint);
+        } finally {
+            if (startBtn) {
+                startBtn.textContent = originalBtnText;
+            }
+            setStartButtonState();
+        }
+    }
+
+    let questions = [];
+    let currentQuestionIndex = 0;
+    let score = 0;
+    let correctCount = 0;
+    let incorrectCount = 0;
+    let timerInterval = null;
+    let timeLeft = 180;
+    let totalTimeElapsed = 0;
+    let totalTimerInterval = null;
+    let studentData = { name: '', matric: '', className: '', subject: 'DTP1183 ULUM QURAN' };
+    let answered = false;
+    let userAnswersLog = [];
+
+    function getPointsPerQuestion() {
+        return questions.length > 0 ? (20 / questions.length) : 0.5;
+    }
+
+    function getMaxScore() {
+        return 20;
+    }
+
+    // URL Web App Google Apps Script untuk auto-submission (diisi dari lajur link_sheets pada sheet tajuk)
+    let scriptURL = localStorage.getItem('google_sheets_webhook_url') || '';
+
+    // Muat data sebaik halaman dibuka
+    window.addEventListener('DOMContentLoaded', () => {
+        dataLoadPromise = loadQuizData();
+        const pwInput = document.getElementById('quiz-password');
+        if (pwInput) {
+            pwInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    unlockQuiz();
+                }
+            });
+        }
+    });
+
+    function shuffleArray(array) {
+        let currentIndex = array.length, randomIndex;
+        while (currentIndex !== 0) {
+            randomIndex = Math.floor(Math.random() * currentIndex);
+            currentIndex--;
+            [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+        }
+        return array;
+    }
+
+    function startQuiz() {
+        if (quizConfig.password && !isUnlocked) {
+            alert('Sila masukkan kata laluan terlebih dahulu.');
+            return;
+        }
+        if (!rawQuestions.length) {
+            alert('Soalan belum dimuatkan. Sila tunggu atau semak sambungan internet.');
+            return;
+        }
+
+        const nameInput = document.getElementById('student-name').value.trim();
+        const matricInput = document.getElementById('student-matric').value.trim();
+        const classInput = document.getElementById('student-class').value.trim();
+
+        if (!nameInput || !matricInput || !classInput) {
+            alert('Sila lengkapkan Nama Penuh, Nombor Matrik dan Nama Kelas anda!');
+            return;
+        }
+
+        studentData.name = nameInput;
+        studentData.matric = matricInput;
+        studentData.className = classInput;
+
+        document.getElementById('disp-name').innerText = `Nama: ${studentData.name}`;
+        document.getElementById('disp-matric').innerText = `Matrik: ${studentData.matric}`;
+        document.getElementById('disp-class').innerText = `Kelas: ${studentData.className}`;
+        document.getElementById('disp-subject').innerText = `Subjek: ${studentData.subject}`;
+
+        questions = JSON.parse(JSON.stringify(rawQuestions));
+        shuffleArray(questions);
+
+        currentQuestionIndex = 0;
+        score = 0;
+        correctCount = 0;
+        incorrectCount = 0;
+        totalTimeElapsed = 0;
+        userAnswersLog = [];
+
+        document.getElementById('screen-register').classList.remove('active');
+        document.getElementById('screen-quiz').classList.add('active');
+
+        startTotalTimer();
+        loadQuestion();
+    }
+
+    function startTotalTimer() {
+        if (totalTimerInterval) clearInterval(totalTimerInterval);
+        totalTimerInterval = setInterval(() => {
+            totalTimeElapsed++;
+        }, 1000);
+    }
+
+    let currentOptionsMapping = [];
+
+    function loadQuestion() {
+        if (currentQuestionIndex >= questions.length) {
+            endQuiz();
+            return;
+        }
+
+        answered = false;
+        document.getElementById('feedback-box').style.display = 'none';
+        document.getElementById('next-btn').style.display = 'none';
+
+        const qData = questions[currentQuestionIndex];
+        const maxScore = getMaxScore();
+        document.getElementById('question-counter').innerText = `Soalan ${currentQuestionIndex + 1} / ${questions.length}`;
+        document.getElementById('score-tracker').innerText = `Markah: ${score.toFixed(1)} / ${maxScore}`;
+        
+        const progressPercent = ((currentQuestionIndex) / questions.length) * 100;
+        document.getElementById('progress-bar').style.width = `${progressPercent}%`;
+
+        document.getElementById('question-text').innerText = qData.q;
+
+        currentOptionsMapping = qData.options.map((opt, idx) => ({ text: opt, originalIndex: idx }));
+        shuffleArray(currentOptionsMapping);
+
+        const optionsGrid = document.getElementById('options-grid');
+        optionsGrid.innerHTML = '';
+
+        currentOptionsMapping.forEach((item) => {
+            const btn = document.createElement('button');
+            btn.className = 'option-btn';
+            btn.innerText = item.text;
+            btn.onclick = () => selectAnswer(item.originalIndex, qData.correct, btn, item.text);
+            optionsGrid.appendChild(btn);
+        });
+
+        startQuestionTimer();
+    }
+
+    function startQuestionTimer() {
+        clearInterval(timerInterval);
+        timeLeft = quizConfig.maxTime || 180;
+        document.getElementById('timer').innerText = timeLeft;
+
+        timerInterval = setInterval(() => {
+            timeLeft--;
+            document.getElementById('timer').innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(timerInterval);
+                if (!answered) {
+                    handleTimeout();
+                }
+            }
+        }, 1000);
+    }
+
+    function selectAnswer(selectedIndex, correctIndex, selectedBtn, selectedText) {
+        if (answered) return;
+        answered = true;
+        clearInterval(timerInterval);
+
+        const optionButtons = document.querySelectorAll('.option-btn');
+        optionButtons.forEach(btn => btn.disabled = true);
+
+        const qData = questions[currentQuestionIndex];
+        const feedbackBox = document.getElementById('feedback-box');
+        const feedbackTitle = document.getElementById('feedback-title');
+        const feedbackDesc = document.getElementById('feedback-desc');
+
+        const isCorrect = (selectedIndex === correctIndex);
+        const correctText = qData.options[correctIndex];
+        const pointsPerQuestion = getPointsPerQuestion();
+
+        userAnswersLog.push({
+            no: currentQuestionIndex + 1,
+            questionText: qData.q,
+            userAnswer: selectedText,
+            correctAnswer: correctText,
+            isCorrect: isCorrect,
+            points: isCorrect ? pointsPerQuestion : 0
+        });
+
+        if (isCorrect) {
+            selectedBtn.classList.add('correct');
+            score += pointsPerQuestion;
+            correctCount++;
+            feedbackTitle.innerText = "✅ Betul!";
+            feedbackTitle.style.color = "#166534";
+        } else {
+            selectedBtn.classList.add('incorrect');
+            incorrectCount++;
+            feedbackTitle.innerText = "❌ Salah.";
+            feedbackTitle.style.color = "#991b1b";
+
+            optionButtons.forEach(btn => {
+                if (btn.innerText === correctText) {
+                    btn.classList.add('correct');
+                }
+            });
+        }
+
+        document.getElementById('score-tracker').innerText = `Markah: ${score.toFixed(1)} / ${getMaxScore()}`;
+        feedbackDesc.innerText = qData.explanation;
+        feedbackBox.style.display = 'block';
+        document.getElementById('next-btn').style.display = 'block';
+    }
+
+    function handleTimeout() {
+        answered = true;
+        incorrectCount++;
+        const optionButtons = document.querySelectorAll('.option-btn');
+        optionButtons.forEach(btn => btn.disabled = true);
+
+        const qData = questions[currentQuestionIndex];
+        const correctText = qData.options[qData.correct];
+
+        userAnswersLog.push({
+            no: currentQuestionIndex + 1,
+            questionText: qData.q,
+            userAnswer: "Masa Tamat (Tiada Jawapan)",
+            correctAnswer: correctText,
+            isCorrect: false,
+            points: 0
+        });
+
+        optionButtons.forEach(btn => {
+            if (btn.innerText === correctText) {
+                btn.classList.add('correct');
+            }
+        });
+
+        const feedbackBox = document.getElementById('feedback-box');
+        const feedbackTitle = document.getElementById('feedback-title');
+        const feedbackDesc = document.getElementById('feedback-desc');
+
+        feedbackTitle.innerText = "⏱️ Masa Tamat!";
+        feedbackTitle.style.color = "#991b1b";
+        feedbackDesc.innerText = "Masa habis. " + qData.explanation;
+        feedbackBox.style.display = 'block';
+        document.getElementById('next-btn').style.display = 'block';
+    }
+
+    function nextQuestion() {
+        currentQuestionIndex++;
+        loadQuestion();
+    }
+
+    function endQuiz() {
+        clearInterval(totalTimerInterval);
+        clearInterval(timerInterval);
+
+        document.getElementById('screen-quiz').classList.remove('active');
+        document.getElementById('screen-result').classList.add('active');
+
+        document.getElementById('final-score-val').innerText = score.toFixed(1);
+        const percentage = questions.length ? Math.round((correctCount / questions.length) * 100) : 0;
+        document.getElementById('stat-percentage').innerText = `${percentage}%`;
+        document.getElementById('stat-correct').innerText = `${correctCount} / ${questions.length}`;
+        document.getElementById('stat-incorrect').innerText = `${incorrectCount} / ${questions.length}`;
+
+        const minutes = Math.floor(totalTimeElapsed / 60);
+        const seconds = totalTimeElapsed % 60;
+        document.getElementById('stat-time').innerText = `${minutes}m ${seconds}s`;
+
+        const highScoreKey = `quiz_highscore_${studentData.subject.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
+        let highScore = parseFloat(localStorage.getItem(highScoreKey) || '0');
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem(highScoreKey, highScore.toFixed(1));
+        }
+        document.getElementById('high-score-text').innerText = `Skor Tertinggi: ${highScore.toFixed(1)} / ${getMaxScore()}`;
+
+        const msgEl = document.getElementById('motivation-msg');
+        if (percentage >= 80) {
+            msgEl.innerText = "🌟 Cemerlang! Penguasaan Ulum Quran anda mantap!";
+            triggerConfetti();
+        } else if (percentage >= 50) {
+            msgEl.innerText = "👍 Baik! Anda memahami sebahagian besar modul.";
+        } else {
+            msgEl.innerText = "💪 Teruskan usaha! Sila ulang kaji nota modul.";
+        }
+
+        // Paparkan Ringkasan Jawapan dalam Bahasa Arab di Skrin Akhir
+        const summaryContainer = document.getElementById('summary-container');
+        summaryContainer.innerHTML = '';
+        userAnswersLog.forEach((item) => {
+            const div = document.createElement('div');
+            div.className = 'summary-item';
+            const pointLabel = item.isCorrect ? `صحيح (+${item.points.toFixed(1)})` : 'خطأ (0)';
+            div.innerHTML = `<strong>الأسئلة ${item.no}:</strong> ${item.questionText}<br>` +
+                            `إجابة الطالب: <span class="${item.isCorrect ? 'summary-correct' : 'summary-incorrect'}">${item.userAnswer}</span><br>` +
+                            `الإجابة الصحيحة: ${item.correctAnswer} ` +
+                            `[<span class="${item.isCorrect ? 'summary-correct' : 'summary-incorrect'}">${pointLabel}</span>]`;
+            summaryContainer.appendChild(div);
+        });
+
+        // Aktifkan butang PDF setelah kuiz selesai dijawab sepenuhnya
+        const pdfBtn = document.getElementById('download-pdf-btn');
+        pdfBtn.disabled = false;
+        pdfBtn.className = 'btn btn-secondary';
+        pdfBtn.innerText = '📥 Muat Turun Skrip Jawapan (PDF Bahasa Arab)';
+
+        sendDataToGoogleSheets();
+    }
+
+    function downloadResultPDF() {
+        const minutes = Math.floor(totalTimeElapsed / 60);
+        const seconds = totalTimeElapsed % 60;
+        const percentage = questions.length ? Math.round((correctCount / questions.length) * 100) : 0;
+
+        // Isi maklumat pelajar ke templat PDF tersembunyi
+        document.getElementById('pdf-student-name').innerText = studentData.name;
+        document.getElementById('pdf-student-matric').innerText = studentData.matric;
+        document.getElementById('pdf-student-class').innerText = studentData.className;
+        document.getElementById('pdf-student-score').innerText = score.toFixed(1);
+        document.getElementById('pdf-student-percentage').innerText = percentage;
+        document.getElementById('pdf-correct-count').innerText = correctCount;
+        document.getElementById('pdf-incorrect-count').innerText = incorrectCount;
+        document.getElementById('pdf-time-taken').innerText = `${minutes}m ${seconds}s`;
+
+        const pdfList = document.getElementById('pdf-questions-list');
+        pdfList.innerHTML = '';
+
+        userAnswersLog.forEach((item) => {
+            const itemDiv = document.createElement('div');
+            itemDiv.style.marginBottom = "10px";
+            itemDiv.style.paddingBottom = "8px";
+            itemDiv.style.borderBottom = "1px dashed #ccc";
+            itemDiv.style.fontSize = "12px";
+            const pointLabel = item.isCorrect ? `صحيح (+${item.points.toFixed(1)})` : 'خطأ (0)';
+            itemDiv.innerHTML = `
+                <div><strong>السؤال ${item.no}:</strong> ${item.questionText}</div>
+                <div>إجابة الطالب: <span style="color: ${item.isCorrect ? '#166534' : '#991b1b'}; font-weight: bold;">${item.userAnswer}</span></div>
+                <div>الإجابة الصحيحة: ${item.correctAnswer}</div>
+                <div>النتيجة: <strong>${pointLabel}</strong></div>
+            `;
+            pdfList.appendChild(itemDiv);
+        });
+
+        // Jana PDF menggunakan html2canvas supaya aksara Bahasa Arab terpapar dengan sempurna
+        const element = document.getElementById('pdf-template');
+        element.style.left = '0';
+
+        html2canvas(element, { scale: 2 }).then(canvas => {
+            element.style.left = '-9999px';
+            const imgData = canvas.toDataURL('image/png');
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            const imgWidth = 210;
+            const pageHeight = 295;
+            const imgHeight = (canvas.height * imgWidth) / canvas.width;
+            let heightLeft = imgHeight;
+            let position = 0;
+
+            pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
+            heightLeft -= pageHeight;
+
+            while (heightLeft >= 0) {
+                position = heightLeft - imgHeight;
+                pdf.addPage();
+                pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
+                heightLeft -= pageHeight;
+            }
+
+            pdf.save(`Skrip_Jawapan_${studentData.matric}_${studentData.className}_${studentData.name.replace(/\s+/g, '_')}.pdf`);
+        });
+    }
+
+    function sendDataToGoogleSheets() {
+        if (!scriptURL || scriptURL.trim() === '') return;
+
+        const payload = {
+            name: studentData.name,
+            matric: studentData.matric,
+            className: studentData.className,
+            kod: quizConfig.kod,
+            subject: studentData.subject,
+            subjectName: quizConfig.subjek,
+            semester: quizConfig.semester,
+            session: quizConfig.semester,
+            score: score.toFixed(1),
+            percentage: questions.length ? Math.round((correctCount / questions.length) * 100) : 0,
+            correct: correctCount,
+            incorrect: incorrectCount,
+            time: `${Math.floor(totalTimeElapsed / 60)}m ${totalTimeElapsed % 60}s`
+        };
+
+        // Use text/plain to avoid CORS preflight issues with Apps Script; body is still JSON.
+        fetch(scriptURL, {
+            method: 'POST',
+            mode: 'no-cors',
+            keepalive: true,
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payload)
+        }).catch(error => console.error('Ralat hantar data ke Google Sheets:', error));
+    }
+
+    function triggerConfetti() {
+        for (let i = 0; i < 50; i++) {
+            const conf = document.createElement('div');
+            conf.style.position = 'fixed';
+            conf.style.width = '6px';
+            conf.style.height = '6px';
+            conf.style.backgroundColor = ['#14b8a6', '#22c55e', '#3b82f6', '#f59e0b'][Math.floor(Math.random() * 4)];
+            conf.style.top = '-10px';
+            conf.style.left = `${Math.random() * 100}vw`;
+            conf.style.opacity = '0.9';
+            conf.style.borderRadius = '50%';
+            conf.style.zIndex = '9999';
+            conf.style.transition = `all ${Math.random() * 2 + 1}s ease-out`;
+            document.body.appendChild(conf);
+
+            setTimeout(() => {
+                conf.style.top = `${Math.random() * 80 + 20}vh`;
+                conf.style.left = `${parseFloat(conf.style.left) + (Math.random() * 30 - 15)}vw`;
+                conf.style.opacity = '0';
+            }, 50);
+
+            setTimeout(() => conf.remove(), 3000);
+        }
+    }
+</script>
+
+</body>
+</html>
