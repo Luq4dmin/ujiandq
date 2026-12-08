@@ -4,11 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UJIAN PERTENGAHAN SEMESTER - DTP1183 ULUM QURAN</title>
-    <!-- Pustaka jsPDF & html2canvas rasmi untuk sokongan penuh Bahasa Arab dalam PDF -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <!-- PapaParse untuk parsing CSV dari Google Sheets -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <!-- Pustaka jsPDF & html2canvas untuk sokongan penuh Bahasa Arab dalam PDF (dimuatkan secara tempatan) -->
+    <script defer src="vendor/jspdf.umd.min.js"></script>
+    <script defer src="vendor/html2canvas.min.js"></script>
+    <!-- PapaParse untuk parsing CSV dari Google Sheets (dimuatkan secara tempatan) -->
+    <script defer src="vendor/papaparse.min.js"></script>
     <style>
         :root {
             --primary: #0d9488;
@@ -544,8 +544,8 @@
             📋 <strong>Arahan Kuiz:</strong>
             <ol>
                 <li>Sila masukkan Nama Penuh, Nombor Matrik dan Nama Kelas anda dengan lengkap.</li>
-                <li>Ujian ini mengandungi 40 soalan pilihan berganda berdasarkan modul pembelajaran yang ditetapkan.</li>
-                <li>Setiap soalan mempunyai had masa menjawab selama 180 saat (3 minit) sebelum beralih ke soalan seterusnya secara automatik.</li>
+                <li>Ujian ini mengandungi <span id="instruction-qcount">40</span> soalan pilihan berganda berdasarkan modul pembelajaran yang ditetapkan.</li>
+                <li>Setiap soalan mempunyai had masa menjawab selama <span id="instruction-time">180</span> saat. Jika masa tamat, soalan itu dikira salah dan anda boleh teruskan ke soalan seterusnya.</li>
                 <li>Selepas selesai menjawab, butang muat turun skrip jawapan PDF akan diaktifkan untuk simpanan anda.</li>
             </ol>
         </div>
@@ -750,7 +750,7 @@
         const sheetLink = (cfg.link_sheets || cfg.link_sheet || cfg.script_url || cfg.webhook_url || '').trim();
         if (sheetLink) {
             scriptURL = sheetLink;
-            localStorage.setItem('google_sheets_webhook_url', scriptURL);
+            storageSet('google_sheets_webhook_url', scriptURL);
         }
 
         // Auto-load Google Drive submission link from sheet config (optional column: link_gdrive)
@@ -804,7 +804,15 @@
             .replace(/'/g, '&#39;');
     }
 
-    function normalizeQuestionRow(row) {
+    function storageGet(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
+    }
+
+    function storageSet(key, value) {
+        try { localStorage.setItem(key, value); } catch (e) { /* storan tidak tersedia */ }
+    }
+
+    function normalizeQuestionRow(row, origIndex) {
         const q = (row.soalan || '').trim();
         const options = [row.pilihan_1, row.pilihan_2, row.pilihan_3, row.pilihan_4].map(v => (v || '').trim());
         const explanation = (row.keterangan || '').trim();
@@ -813,65 +821,55 @@
         // Sheet uses 1-based answer (1-4); convert to 0-based
         if (correct >= 1 && correct <= 4) correct = correct - 1;
         if (!q || options.some(o => !o) || correct < 0 || correct > 3) return null;
-        return { q, options, correct, explanation };
+        // origIndex mengekalkan kedudukan asal soalan dalam sheet untuk pengesahan pihak pelayan.
+        return { q, options, correct, explanation, origIndex };
     }
 
-    function fetchSheetObjects(gid) {
+    function fetchTextWithTimeout(url, timeoutMs = 15000) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+        return fetch(url, {
+            signal: controller ? controller.signal : undefined,
+            cache: 'no-store'
+        })
+            .then((res) => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.text();
+            })
+            .finally(() => { if (timer) clearTimeout(timer); });
+    }
+
+    async function fetchSheetObjects(gid) {
+        if (typeof Papa === 'undefined') {
+            throw new Error('PapaParse tidak dimuatkan.');
+        }
+        // Google Sheets "Publish to web" menghantar Access-Control-Allow-Origin: *,
+        // jadi fetch terus dari pelayar berfungsi tanpa proksi pihak ketiga.
         const url = `${SHEET_BASE}?gid=${encodeURIComponent(gid)}&single=true&output=csv`;
-        const proxied = (proxyUrl) => `${proxyUrl}${encodeURIComponent(url)}`;
 
-        const tryParse = (targetUrl) => new Promise((resolve, reject) => {
-            if (typeof Papa === 'undefined') {
-                reject(new Error('PapaParse tidak dimuatkan.'));
-                return;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const text = await fetchTextWithTimeout(url, 20000);
+                const rows = csvToObjects(text);
+                if (!rows.length) throw new Error('CSV kosong / tidak sah.');
+                return rows;
+            } catch (err) {
+                lastErr = err;
+                console.warn(`Gagal muat CSV (percubaan ${attempt + 1}):`, err);
+                if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
             }
-            Papa.parse(targetUrl, {
-                download: true,
-                header: true,
-                skipEmptyLines: true,
-                transformHeader: (h) => String(h || '').trim().toLowerCase(),
-                transform: (v) => typeof v === 'string' ? v.trim() : v,
-                complete: (results) => {
-                    if (results.errors && results.errors.length) {
-                        console.warn('PapaParse warnings:', results.errors);
-                    }
-                    const rows = (results.data || []).filter(row => row && Object.values(row).some(v => String(v ?? '').trim() !== ''));
-                    if (!rows.length) {
-                        reject(new Error('CSV kosong / tidak sah.'));
-                        return;
-                    }
-                    resolve(rows);
-                },
-                error: (err) => reject(err)
-            });
-        });
-
-        const candidates = [
-            url,
-            proxied('https://api.allorigins.win/raw?url='),
-            proxied('https://corsproxy.io/?url=')
-        ];
-
-        return (async () => {
-            let lastErr = null;
-            for (const candidate of candidates) {
-                try {
-                    return await tryParse(candidate);
-                } catch (err) {
-                    lastErr = err;
-                    console.warn('Gagal muat CSV, cuba fallback:', candidate, err);
-                }
-            }
-            throw lastErr || new Error('Gagal memuatkan CSV.');
-        })();
+        }
+        throw lastErr || new Error('Gagal memuatkan CSV.');
     }
 
     function setStartButtonState() {
         const startBtn = document.getElementById('start-btn');
         if (!startBtn) return;
         const ready = rawQuestions.length > 0;
-        startBtn.disabled = !ready;
-        startBtn.textContent = ready ? 'Mula Kuiz' : 'Soalan belum sedia';
+        startBtn.disabled = false;
+        startBtn.textContent = ready ? 'Mula Kuiz' : 'Muat Semula Soalan';
+        startBtn.dataset.ready = ready ? '1' : '0';
     }
 
     function setLoadStatus(message, show = true) {
@@ -887,20 +885,12 @@
 
     function hasValidUnlock() {
         if (!quizConfig.password) return true;
-        try {
-            return localStorage.getItem(getUnlockStorageKey()) === '1';
-        } catch (e) {
-            return false;
-        }
+        return storageGet(getUnlockStorageKey()) === '1';
     }
 
     function markUnlocked() {
         isUnlocked = true;
-        try {
-            if (quizConfig.password) localStorage.setItem(getUnlockStorageKey(), '1');
-        } catch (e) {
-            // Abaikan jika storage tidak tersedia
-        }
+        if (quizConfig.password) storageSet(getUnlockStorageKey(), '1');
         const lockBox = document.getElementById('lock-box');
         const form = document.getElementById('register-form');
         if (lockBox) lockBox.style.display = 'none';
@@ -976,9 +966,16 @@
                 markUnlocked();
             }
 
-            const parsed = qRows.map(normalizeQuestionRow).filter(Boolean);
+            const parsed = qRows.map((row, index) => normalizeQuestionRow(row, index)).filter(Boolean);
             if (!parsed.length) throw new Error('Tiada soalan sah ditemui dalam Google Sheets.');
             rawQuestions = parsed;
+
+            // Selaraskan teks arahan dengan bilangan soalan dan had masa sebenar dari sheet.
+            const qCountEl = document.getElementById('instruction-qcount');
+            if (qCountEl) qCountEl.textContent = parsed.length;
+            const timeEl = document.getElementById('instruction-time');
+            if (timeEl) timeEl.textContent = quizConfig.maxTime;
+
             setLoadStatus('');
         } catch (err) {
             console.error('Gagal memuatkan data kuiz:', err);
@@ -1009,6 +1006,9 @@
     let studentData = { name: '', matric: '', className: '', subject: 'DTP1183 ULUM QURAN' };
     let answered = false;
     let userAnswersLog = [];
+    let quizInProgress = false;
+    let submissionSent = false;
+    let submissionId = '';
 
     function getPointsPerQuestion() {
         return questions.length > 0 ? (20 / questions.length) : 0.5;
@@ -1019,7 +1019,7 @@
     }
 
     // URL Web App Google Apps Script untuk auto-submission (diisi dari lajur link_sheets pada sheet tajuk)
-    let scriptURL = localStorage.getItem('google_sheets_webhook_url') || '';
+    let scriptURL = storageGet('google_sheets_webhook_url') || '';
 
     // Muat data sebaik halaman dibuka
     window.addEventListener('DOMContentLoaded', () => {
@@ -1033,6 +1033,13 @@
                 }
             });
         }
+
+        // Amaran jika pelajar menutup / memuat semula halaman semasa kuiz berjalan.
+        window.addEventListener('beforeunload', (e) => {
+            if (!quizInProgress) return;
+            e.preventDefault();
+            e.returnValue = '';
+        });
     });
 
     function shuffleArray(array) {
@@ -1051,7 +1058,8 @@
             return;
         }
         if (!rawQuestions.length) {
-            alert('Soalan belum dimuatkan. Sila tunggu atau semak sambungan internet.');
+            // Benarkan pelajar mencuba memuat semula data jika muat turun awal gagal.
+            dataLoadPromise = loadQuizData();
             return;
         }
 
@@ -1082,6 +1090,9 @@
         incorrectCount = 0;
         totalTimeElapsed = 0;
         userAnswersLog = [];
+        quizInProgress = true;
+        submissionSent = false;
+        submissionId = `${Date.now()}-${studentData.matric}`;
 
         document.getElementById('screen-register').classList.remove('active');
         document.getElementById('screen-quiz').classList.add('active');
@@ -1127,8 +1138,10 @@
 
         currentOptionsMapping.forEach((item) => {
             const btn = document.createElement('button');
+            btn.type = 'button';
             btn.className = 'option-btn';
             btn.innerText = item.text;
+            btn.dataset.originalIndex = String(item.originalIndex);
             btn.onclick = () => selectAnswer(item.originalIndex, qData.correct, btn, item.text);
             optionsGrid.appendChild(btn);
         });
@@ -1172,8 +1185,10 @@
 
         userAnswersLog.push({
             no: currentQuestionIndex + 1,
+            questionIndex: qData.origIndex,
             questionText: qData.q,
             userAnswer: selectedText,
+            selectedIndex: selectedIndex,
             correctAnswer: correctText,
             isCorrect: isCorrect,
             points: isCorrect ? pointsPerQuestion : 0
@@ -1192,7 +1207,7 @@
             feedbackTitle.style.color = "#991b1b";
 
             optionButtons.forEach(btn => {
-                if (btn.innerText === correctText) {
+                if (Number(btn.dataset.originalIndex) === correctIndex) {
                     btn.classList.add('correct');
                 }
             });
@@ -1215,15 +1230,17 @@
 
         userAnswersLog.push({
             no: currentQuestionIndex + 1,
+            questionIndex: qData.origIndex,
             questionText: qData.q,
             userAnswer: "Masa Tamat (Tiada Jawapan)",
+            selectedIndex: null,
             correctAnswer: correctText,
             isCorrect: false,
             points: 0
         });
 
         optionButtons.forEach(btn => {
-            if (btn.innerText === correctText) {
+            if (Number(btn.dataset.originalIndex) === qData.correct) {
                 btn.classList.add('correct');
             }
         });
@@ -1240,6 +1257,7 @@
     }
 
     function nextQuestion() {
+        if (!answered) return;
         currentQuestionIndex++;
         loadQuestion();
     }
@@ -1247,6 +1265,7 @@
     function endQuiz() {
         clearInterval(totalTimerInterval);
         clearInterval(timerInterval);
+        quizInProgress = false;
 
         document.getElementById('screen-quiz').classList.remove('active');
         document.getElementById('screen-result').classList.add('active');
@@ -1262,10 +1281,10 @@
         document.getElementById('stat-time').innerText = `${minutes}m ${seconds}s`;
 
         const highScoreKey = `quiz_highscore_${studentData.subject.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
-        let highScore = parseFloat(localStorage.getItem(highScoreKey) || '0');
+        let highScore = parseFloat(storageGet(highScoreKey) || '0');
         if (score > highScore) {
             highScore = score;
-            localStorage.setItem(highScoreKey, highScore.toFixed(1));
+            storageSet(highScoreKey, highScore.toFixed(1));
         }
         document.getElementById('high-score-text').innerText = `Skor Tertinggi: ${highScore.toFixed(1)} / ${getMaxScore()}`;
 
@@ -1286,9 +1305,9 @@
             const div = document.createElement('div');
             div.className = 'summary-item';
             const pointLabel = item.isCorrect ? `صحيح (+${item.points.toFixed(1)})` : 'خطأ (0)';
-            div.innerHTML = `<strong>الأسئلة ${item.no}:</strong> ${item.questionText}<br>` +
-                            `إجابة الطالب: <span class="${item.isCorrect ? 'summary-correct' : 'summary-incorrect'}">${item.userAnswer}</span><br>` +
-                            `الإجابة الصحيحة: ${item.correctAnswer} ` +
+            div.innerHTML = `<strong>الأسئلة ${item.no}:</strong> ${escapeHtml(item.questionText)}<br>` +
+                            `إجابة الطالب: <span class="${item.isCorrect ? 'summary-correct' : 'summary-incorrect'}">${escapeHtml(item.userAnswer)}</span><br>` +
+                            `الإجابة الصحيحة: ${escapeHtml(item.correctAnswer)} ` +
                             `[<span class="${item.isCorrect ? 'summary-correct' : 'summary-incorrect'}">${pointLabel}</span>]`;
             summaryContainer.appendChild(div);
         });
@@ -1302,7 +1321,14 @@
         sendDataToGoogleSheets();
     }
 
-    function downloadResultPDF() {
+    function sanitizeFilenamePart(value) {
+        return String(value || '')
+            .replace(/[\\/:*?"<>|]+/g, '')
+            .replace(/\s+/g, '_')
+            .slice(0, 60) || 'pelajar';
+    }
+
+    async function downloadResultPDF() {
         const minutes = Math.floor(totalTimeElapsed / 60);
         const seconds = totalTimeElapsed % 60;
         const percentage = questions.length ? Math.round((correctCount / questions.length) * 100) : 0;
@@ -1328,25 +1354,29 @@
             itemDiv.style.fontSize = "12px";
             const pointLabel = item.isCorrect ? `صحيح (+${item.points.toFixed(1)})` : 'خطأ (0)';
             itemDiv.innerHTML = `
-                <div><strong>السؤال ${item.no}:</strong> ${item.questionText}</div>
-                <div>إجابة الطالب: <span style="color: ${item.isCorrect ? '#166534' : '#991b1b'}; font-weight: bold;">${item.userAnswer}</span></div>
-                <div>الإجابة الصحيحة: ${item.correctAnswer}</div>
+                <div><strong>السؤال ${item.no}:</strong> ${escapeHtml(item.questionText)}</div>
+                <div>إجابة الطالب: <span style="color: ${item.isCorrect ? '#166534' : '#991b1b'}; font-weight: bold;">${escapeHtml(item.userAnswer)}</span></div>
+                <div>الإجابة الصحيحة: ${escapeHtml(item.correctAnswer)}</div>
                 <div>النتيجة: <strong>${pointLabel}</strong></div>
             `;
             pdfList.appendChild(itemDiv);
         });
 
-        // Jana PDF menggunakan html2canvas supaya aksara Bahasa Arab terpapar dengan sempurna
+        // Jana PDF menggunakan html2canvas (tempatan) supaya aksara Bahasa Arab terpapar dengan sempurna.
+        // Elemen templat kekal di luar skrin (left:-9999px) kerana html2canvas merakam salinan elemen.
         const element = document.getElementById('pdf-template');
-        element.style.left = '0';
+        const btn = document.getElementById('download-pdf-btn');
+        const originalLabel = btn ? btn.innerText : '';
+        if (btn) { btn.disabled = true; btn.innerText = '⏳ Menjana PDF...'; }
 
-        html2canvas(element, { scale: 2 }).then(canvas => {
-            element.style.left = '-9999px';
+        try {
+            const canvas = await html2canvas(element, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
             const imgData = canvas.toDataURL('image/png');
             const { jsPDF } = window.jspdf;
             const pdf = new jsPDF('p', 'mm', 'a4');
-            const imgWidth = 210;
-            const pageHeight = 295;
+            const pageWidth = 210;
+            const pageHeight = 297;
+            const imgWidth = pageWidth;
             const imgHeight = (canvas.height * imgWidth) / canvas.width;
             let heightLeft = imgHeight;
             let position = 0;
@@ -1354,21 +1384,35 @@
             pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
             heightLeft -= pageHeight;
 
-            while (heightLeft >= 0) {
+            while (heightLeft > 0) {
                 position = heightLeft - imgHeight;
                 pdf.addPage();
                 pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
                 heightLeft -= pageHeight;
             }
 
-            pdf.save(`Skrip_Jawapan_${studentData.matric}_${studentData.className}_${studentData.name.replace(/\s+/g, '_')}.pdf`);
-        });
+            const filePart = sanitizeFilenamePart(`${studentData.matric}_${studentData.className}_${studentData.name}`);
+            pdf.save(`Skrip_Jawapan_${filePart}.pdf`);
+        } catch (error) {
+            console.error('Gagal menjana PDF:', error);
+            alert('Maaf, PDF gagal dijana. Sila muat semula halaman dan cuba lagi.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerText = originalLabel || '📥 Muat Turun Skrip Jawapan (PDF Bahasa Arab)';
+            }
+        }
     }
 
     function sendDataToGoogleSheets() {
         if (!scriptURL || scriptURL.trim() === '') return;
+        // Elakkan penghantaran berganda jika fungsi dipanggil semula.
+        if (submissionSent) return;
+        submissionSent = true;
 
         const payload = {
+            submissionId: submissionId || `${Date.now()}-${studentData.matric}`,
+            submittedAt: new Date().toISOString(),
             name: studentData.name,
             matric: studentData.matric,
             className: studentData.className,
@@ -1381,7 +1425,13 @@
             percentage: questions.length ? Math.round((correctCount / questions.length) * 100) : 0,
             correct: correctCount,
             incorrect: incorrectCount,
-            time: `${Math.floor(totalTimeElapsed / 60)}m ${totalTimeElapsed % 60}s`
+            time: `${Math.floor(totalTimeElapsed / 60)}m ${totalTimeElapsed % 60}s`,
+            // Jawapan mentah membolehkan pihak pelayan mengesahkan semula markah (server-side grading).
+            answers: userAnswersLog.map((item) => ({
+                q: item.questionIndex,
+                selected: item.selectedIndex,
+                correct: item.isCorrect
+            }))
         };
 
         // Use text/plain to avoid CORS preflight issues with Apps Script; body is still JSON.
@@ -1391,7 +1441,10 @@
             keepalive: true,
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(payload)
-        }).catch(error => console.error('Ralat hantar data ke Google Sheets:', error));
+        }).catch(error => {
+            submissionSent = false;
+            console.error('Ralat hantar data ke Google Sheets:', error);
+        });
     }
 
     function triggerConfetti() {
