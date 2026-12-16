@@ -1,0 +1,4 @@
+app/node_modules/
+app/.vite/
+*.log
+.DS_Store
