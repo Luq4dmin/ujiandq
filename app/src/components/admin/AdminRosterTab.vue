@@ -134,7 +134,7 @@ function applyImport() {
       4600
     );
   } else {
-    toastSuccess(`${plan.rows.length} pelajar ditambah ke senarai. Tekan Simpan Roster untuk menyimpan.`);
+    toastSuccess(`${plan.rows.length} pelajar ditambah ke senarai. Tekan Simpan Pelajar untuk menyimpan.`);
   }
 }
 </script>
@@ -211,7 +211,7 @@ function applyImport() {
         <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-50 text-slate-400 ring-1 ring-slate-100">
           <Users class="h-6 w-6" />
         </span>
-        <h3 class="mt-4 text-base font-bold text-slate-900">Roster masih kosong</h3>
+        <h3 class="mt-4 text-base font-bold text-slate-900">Senarai pelajar masih kosong</h3>
         <p class="mt-1.5 max-w-md text-sm leading-relaxed text-slate-500">
           Tambah pelajar satu per satu atau import senarai penuh daripada Excel / Google Sheets.
         </p>
@@ -269,7 +269,7 @@ function applyImport() {
                 <input
                   v-model="row.matric"
                   data-field="matric"
-                  class="w-full min-w-[112px] rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm font-bold uppercase tracking-wide text-slate-800 transition placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                  class="min-h-11 w-full min-w-[112px] rounded-lg border border-transparent bg-transparent px-2.5 py-2 text-sm font-bold uppercase tracking-wide text-slate-800 transition placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
                   type="text"
                   maxlength="60"
                   placeholder="No. matrik"
@@ -280,7 +280,7 @@ function applyImport() {
                 <input
                   v-model="row.name"
                   data-field="name"
-                  class="w-full min-w-[180px] rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm text-slate-800 transition placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                  class="min-h-11 w-full min-w-[180px] rounded-lg border border-transparent bg-transparent px-2.5 py-2 text-sm text-slate-800 transition placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
                   type="text"
                   maxlength="150"
                   placeholder="Nama penuh pelajar"
@@ -291,7 +291,7 @@ function applyImport() {
                 <input
                   v-model="row.className"
                   data-field="className"
-                  class="w-full min-w-[96px] rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm text-slate-800 transition placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                  class="min-h-11 w-full min-w-[96px] rounded-lg border border-transparent bg-transparent px-2.5 py-2 text-sm text-slate-800 transition placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
                   type="text"
                   maxlength="80"
                   placeholder="Kelas"
@@ -302,7 +302,7 @@ function applyImport() {
                 <input
                   v-model="row.code"
                   data-field="code"
-                  class="w-full min-w-[116px] rounded-lg border border-transparent bg-transparent px-2 py-1.5 font-mono text-xs text-slate-700 transition placeholder:font-sans placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                  class="min-h-11 w-full min-w-[116px] rounded-lg border border-transparent bg-transparent px-2.5 py-2 font-mono text-xs text-slate-700 transition placeholder:font-sans placeholder:text-slate-300 hover:border-slate-200 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
                   type="text"
                   maxlength="80"
                   autocomplete="off"
@@ -327,7 +327,7 @@ function applyImport() {
               <td class="px-2 py-2 text-center">
                 <button
                   type="button"
-                  class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                  class="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                   :aria-label="`Padam ${row.name || row.matric || 'pelajar'}`"
                   title="Padam baris"
                   :disabled="saving"
@@ -365,7 +365,7 @@ function applyImport() {
     <div class="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3 shadow-xl shadow-slate-900/5 backdrop-blur sm:px-5">
       <p class="flex items-center gap-2 text-xs font-medium" :class="dirty ? 'text-amber-700' : 'text-slate-400'">
         <span class="h-2 w-2 rounded-full" :class="dirty ? 'bg-amber-500' : 'bg-emerald-500'"></span>
-        {{ dirty ? 'Perubahan roster belum disimpan' : 'Roster telah disimpan' }}
+        {{ dirty ? 'Perubahan senarai pelajar belum disimpan' : 'Senarai pelajar telah disimpan' }}
       </p>
       <div class="flex items-center gap-2">
         <button type="button" class="btn-secondary" :disabled="!dirty || saving" @click="emit('reset')">
@@ -379,7 +379,7 @@ function applyImport() {
           </template>
           <template v-else>
             <Save class="h-4 w-4" />
-            Simpan Roster
+            Simpan Pelajar
           </template>
         </button>
       </div>
@@ -404,8 +404,8 @@ function applyImport() {
               dikesan secara automatik.
             </span>
           </p>
-          <pre class="mt-2 overflow-x-auto rounded-lg bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-500 ring-1 ring-slate-200">DTP230101	AHMAD BIN ALI	5A	DTP230101
-DTP230102	SITI AMINAH	5A	DTP230102	tidak</pre>
+          <pre class="mt-2 overflow-x-auto rounded-lg bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-500 ring-1 ring-slate-200">ULQ230101	AHMAD BIN ALI	5A	ULQ230101
+ULQ230102	SITI AMINAH	5A	ULQ230102	tidak</pre>
         </div>
 
         <div>

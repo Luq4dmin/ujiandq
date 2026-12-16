@@ -19,6 +19,7 @@ import {
 } from '@lucide/vue';
 import AppLogo from '../AppLogo.vue';
 import AppSpinner from '../AppSpinner.vue';
+import { DEFAULT_ARAHAN, resolveInstructions } from '../../lib/instructions';
 
 const props = defineProps({
   info: { type: Object, required: true },
@@ -44,6 +45,16 @@ const config = computed(() => props.info.config || {});
 const isExam = computed(() => config.value.mode === 'exam');
 const errorMessage = computed(() => localError.value || props.error);
 const subjectLabel = computed(() => `${config.value.kod || ''} ${config.value.subjek || ''}`.trim());
+const instructionLines = computed(() => {
+  const arahan = config.value.arahan === undefined || config.value.arahan === null
+    ? DEFAULT_ARAHAN
+    : config.value.arahan;
+  return resolveInstructions(arahan, {
+    maxTime: config.value.maxTime,
+    totalMin: config.value.totalMin,
+    questionCount: props.info.questionCount
+  });
+});
 
 function submit() {
   localError.value = '';
@@ -130,32 +141,17 @@ function submit() {
               </div>
             </div>
 
-            <div class="mt-7">
+            <div v-if="instructionLines.length" class="mt-7" data-testid="quiz-instructions">
               <h2 class="flex items-center gap-2 text-sm font-bold text-white">
                 <ClipboardList class="h-4 w-4 text-amber-300" />
                 Arahan Ujian
               </h2>
               <ol class="mt-3 space-y-2.5 text-[13px] leading-relaxed text-emerald-50/90">
-                <li class="flex gap-2.5">
-                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">1</span>
-                  <span>Log masuk menggunakan <strong class="font-semibold text-white">nombor matrik</strong> dan <strong class="font-semibold text-white">kod akses kelas</strong> anda.</span>
-                </li>
-                <li class="flex gap-2.5">
-                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">2</span>
-                  <span>Setiap soalan mempunyai had masa <strong class="font-semibold text-white">{{ config.maxTime }} saat</strong>. Jika masa tamat, soalan itu dikira salah dan ujian bergerak ke soalan seterusnya.</span>
-                </li>
-                <li class="flex gap-2.5">
-                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">3</span>
-                  <span>Jumlah masa keseluruhan ialah <strong class="font-semibold text-white">{{ config.totalMin }} minit</strong>. Jawapan dihantar secara automatik apabila masa tamat.</span>
-                </li>
-                <li class="flex gap-2.5">
-                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">4</span>
-                  <span v-if="isExam">Jawapan akan dikunci apabila anda meneruskan ke soalan seterusnya. Markah dikira oleh pelayan dan tidak dipaparkan sehingga ujian dihantar.</span>
-                  <span v-else>Maklum balas dan penerangan jawapan dipaparkan serta-merta selepas setiap soalan dijawab.</span>
-                </li>
-                <li class="flex gap-2.5">
-                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">5</span>
-                  <span>Selepas selesai, muat turun <strong class="font-semibold text-white">Skrip Jawapan PDF</strong> dan muat naik ke pautan Google Drive pensyarah.</span>
+                <li v-for="(line, index) in instructionLines" :key="index" class="flex gap-2.5">
+                  <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-bold text-amber-300">
+                    {{ index + 1 }}
+                  </span>
+                  <span>{{ line }}</span>
                 </li>
               </ol>
             </div>
@@ -189,7 +185,7 @@ function submit() {
                     autocomplete="username"
                     autocapitalize="characters"
                     spellcheck="false"
-                    placeholder="Contoh: DTP230101"
+                    placeholder="Contoh: ULQ230101"
                     :disabled="loading"
                   />
                 </div>

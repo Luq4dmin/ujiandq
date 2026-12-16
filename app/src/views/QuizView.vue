@@ -46,7 +46,7 @@ async function loadConfig() {
     }
     info.value = data;
     const subject = `${data.config.kod || ''} ${data.config.subjek || ''}`.trim();
-    setTitle(`Ujian DTP — ${subject}`);
+    setTitle(`UjianDQ — ${subject}`);
     stage.value = 'login';
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : 'Gagal memuatkan tetapan ujian.';

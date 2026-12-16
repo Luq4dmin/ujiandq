@@ -45,7 +45,7 @@ function isAuthError(error) {
 }
 
 function setTitle() {
-  document.title = 'Panel Pentadbir — Ujian DTP';
+  document.title = 'Panel Pentadbir — UjianDQ';
 }
 
 async function loadSession(candidateToken) {

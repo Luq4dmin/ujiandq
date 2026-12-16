@@ -7,13 +7,13 @@ const routes = [
     path: '/',
     name: 'quiz',
     component: QuizView,
-    meta: { title: 'Ujian DTP — Ulum Quran' }
+    meta: { title: 'UjianDQ — Ulum Quran' }
   },
   {
     path: '/admin',
     name: 'admin',
     component: AdminView,
-    meta: { title: 'Panel Pentadbir — Ujian DTP' }
+    meta: { title: 'Panel Pentadbir — UjianDQ' }
   },
   {
     path: '/:pathMatch(.*)*',

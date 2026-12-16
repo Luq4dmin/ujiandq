@@ -48,7 +48,7 @@ const modes = [
     value: 'per_student',
     title: 'Kod Per Pelajar',
     description:
-      'Setiap pelajar mempunyai kod akses sendiri dalam lajur Kod Akses jadual Roster. Sesuai untuk kawalan akses yang lebih ketat.',
+      'Setiap pelajar mempunyai kod akses sendiri dalam lajur Kod Akses senarai pelajar. Sesuai untuk kawalan akses yang lebih ketat.',
     icon: UserCheck,
     activeClass: 'border-sky-500 bg-sky-50/70 ring-2 ring-sky-500/15',
     iconClass: 'bg-sky-100 text-sky-700'
@@ -194,7 +194,7 @@ defineExpose({ resetPasswordForm, setPasswordError });
               />
               <button
                 type="button"
-                class="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                class="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
                 :aria-label="showCode ? 'Sembunyikan kod' : 'Tunjukkan kod'"
                 :disabled="saving"
                 @click="showCode = !showCode"
@@ -216,7 +216,7 @@ defineExpose({ resetPasswordForm, setPasswordError });
           <p class="mt-1.5 text-xs text-slate-400">
             {{
               settings.code_mode === 'per_student'
-                ? 'Dalam mod per pelajar, kod akses diambil daripada lajur Kod Akses setiap baris Roster.'
+                ? 'Dalam mod per pelajar, kod akses diambil daripada lajur Kod Akses setiap baris senarai pelajar.'
                 : 'Minimum 4 aksara. Kongsikan kod ini kepada pelajar bersama arahan log masuk.'
             }}
           </p>
@@ -228,9 +228,9 @@ defineExpose({ resetPasswordForm, setPasswordError });
               <Users class="h-4 w-4" />
             </span>
             <div>
-              <p class="text-sm font-bold text-slate-900">Wajibkan Matrik dalam Roster</p>
+              <p class="text-sm font-bold text-slate-900">Wajibkan Matrik dalam Senarai Pelajar</p>
               <p class="mt-0.5 max-w-xl text-xs leading-relaxed text-slate-500">
-                Hanya pelajar yang berdaftar dan aktif dalam Roster dibenarkan masuk. Jika dimatikan, matrik yang tidak
+                Hanya pelajar yang berdaftar dan aktif dalam senarai pelajar dibenarkan masuk. Jika dimatikan, matrik yang tidak
                 berdaftar boleh mendaftar sendiri tanpa nama dan kelas rasmi.
               </p>
             </div>
@@ -239,15 +239,15 @@ defineExpose({ resetPasswordForm, setPasswordError });
             type="button"
             role="switch"
             :aria-checked="settings.require_roster"
-            :aria-label="settings.require_roster ? 'Matrik wajib dalam roster: ya' : 'Matrik wajib dalam roster: tidak'"
-            class="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50"
+            :aria-label="settings.require_roster ? 'Matrik wajib dalam senarai pelajar: ya' : 'Matrik wajib dalam senarai pelajar: tidak'"
+            class="relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50"
             :class="settings.require_roster ? 'bg-emerald-600' : 'bg-slate-300'"
             :disabled="saving"
             @click="settings.require_roster = !settings.require_roster"
           >
             <span
-              class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform"
-              :class="settings.require_roster ? 'translate-x-6' : 'translate-x-1'"
+              class="inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform"
+              :class="settings.require_roster ? 'translate-x-7' : 'translate-x-1'"
             ></span>
           </button>
         </div>
@@ -258,7 +258,7 @@ defineExpose({ resetPasswordForm, setPasswordError });
         >
           <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <p>
-            Mod pendaftaran sendiri aktif. Pelajar di luar Roster boleh masuk dengan mana-mana matrik yang belum
+            Mod pendaftaran sendiri aktif. Pelajar di luar senarai pelajar boleh masuk dengan mana-mana matrik yang belum
             digunakan. Tidak disyorkan semasa peperiksaan sebenar.
           </p>
         </div>
@@ -337,7 +337,7 @@ defineExpose({ resetPasswordForm, setPasswordError });
               />
               <button
                 type="button"
-                class="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                class="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                 :aria-label="showCurrent ? 'Sembunyikan' : 'Tunjukkan'"
                 @click="showCurrent = !showCurrent"
               >
@@ -359,7 +359,7 @@ defineExpose({ resetPasswordForm, setPasswordError });
               />
               <button
                 type="button"
-                class="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                class="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                 :aria-label="showNext ? 'Sembunyikan' : 'Tunjukkan'"
                 @click="showNext = !showNext"
               >

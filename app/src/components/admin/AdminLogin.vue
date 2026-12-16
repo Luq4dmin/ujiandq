@@ -60,7 +60,7 @@ function submit() {
           <span class="badge bg-amber-50 text-amber-800 ring-1 ring-amber-200">Admin / Pensyarah</span>
         </div>
         <p class="mt-2 text-sm leading-relaxed text-slate-500">
-          Log masuk untuk mengurus konfigurasi ujian, tetapan akses dan roster pelajar.
+          Log masuk untuk mengurus konfigurasi ujian, soalan, tetapan akses, pelajar dan keputusan.
         </p>
 
         <form class="mt-6 space-y-4" novalidate @submit.prevent="submit">

@@ -1,7 +1,10 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
+import { formatDateTime, formatScore, sanitizeFilenamePart } from './format';
+import { DETAIL_LETTERS_ARABIC, normalizeDetails } from './results';
 
 const PDF_FONT_STACK = '"Amiri", "Segoe UI", Tahoma, sans-serif';
+const OPTION_LETTERS = DETAIL_LETTERS_ARABIC;
 
 function el(tag, style = {}, text = null) {
   const node = document.createElement(tag);
@@ -10,11 +13,21 @@ function el(tag, style = {}, text = null) {
   return node;
 }
 
-function buildAnswerScriptElement({ result, attempt }) {
-  const { student, config, mode, order, questions } = attempt;
-  const details = Array.isArray(result.details) ? result.details : [];
-  const isExam = mode === 'exam';
-  const subjectLabel = `${config.kod} ${config.subjek}`.trim();
+function optionText(detail, index) {
+  if (index === null || index === undefined) return '-';
+  if (detail.options[index] !== undefined && detail.options[index] !== '') {
+    return detail.options[index];
+  }
+  return `الخيار ${index + 1}`;
+}
+
+function buildAnswerScriptElement({ submission, details, sessionName }) {
+  const sub = submission || {};
+  const list = normalizeDetails(details);
+  const subjectLabel = [sub.kod, sub.subject]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .join(' ');
 
   const root = el('div', {
     position: 'fixed',
@@ -31,7 +44,7 @@ function buildAnswerScriptElement({ result, attempt }) {
     lineHeight: '1.7'
   });
 
-  // Header
+  /* ------------------------------- Header ------------------------------- */
   const header = el('div', {
     textAlign: 'center',
     borderBottom: '2px solid #047857',
@@ -41,17 +54,38 @@ function buildAnswerScriptElement({ result, attempt }) {
   header.appendChild(
     el(
       'div',
-      { fontSize: '22px', fontWeight: '700', color: '#047857', marginBottom: '6px' },
-      'سكريب الإجابة — امتحان منتصف الفصل الدراسي'
+      {
+        fontSize: '26px',
+        fontWeight: '800',
+        color: '#047857',
+        letterSpacing: '0.5px',
+        direction: 'ltr',
+        fontFamily: '"Plus Jakarta Sans", "Segoe UI", Tahoma, sans-serif'
+      },
+      'UjianDQ'
     )
   );
-  header.appendChild(el('div', { fontSize: '16px', fontWeight: '700', color: '#0f172a' }, subjectLabel));
   header.appendChild(
-    el('div', { fontSize: '13px', color: '#475569', marginTop: '4px' }, `الفصل الدراسي: ${config.semester}`)
+    el(
+      'div',
+      { fontSize: '15px', fontWeight: '700', color: '#0f172a', marginTop: '4px' },
+      'سكريب الإجابة — Skrip Jawapan'
+    )
   );
+  header.appendChild(
+    el('div', { fontSize: '15px', fontWeight: '700', color: '#0f172a', marginTop: '8px' }, subjectLabel || '-')
+  );
+  const headerMeta = [];
+  if (sessionName) headerMeta.push(`Sesi: ${sessionName}`);
+  if (sub.semester) headerMeta.push(`الفصل الدراسي: ${sub.semester}`);
+  if (headerMeta.length) {
+    header.appendChild(
+      el('div', { fontSize: '12px', color: '#475569', marginTop: '4px' }, headerMeta.join('  •  '))
+    );
+  }
   root.appendChild(header);
 
-  // Student summary card
+  /* --------------------------- Student summary -------------------------- */
   const summary = el('div', {
     background: '#f0fdf4',
     border: '1px solid #bbf7d0',
@@ -62,15 +96,22 @@ function buildAnswerScriptElement({ result, attempt }) {
   });
 
   const rows = [
-    ['اسم الطالب', student.name || '-'],
-    ['رقم القيد (Matrik)', student.matric || '-'],
-    ['الفصل / Kelas', student.className || '-'],
-    ['رمز المادة', subjectLabel],
-    ['الدرجة الكلية', `${result.score} / 20 (${result.percentage}%)`],
+    ['اسم الطالب', sub.name || '-'],
+    ['رقم القيد (Matrik)', sub.matric || '-'],
+    ['الفصل / Kelas', sub.className || '-'],
+    ['Sesi', sessionName || sub.sessionId || '-'],
+    ['رمز المادة', subjectLabel || '-'],
+    ['الفصل الدراسي', sub.semester || '-'],
+    [
+      'الدرجة الكلية',
+      `${formatScore(sub.score)} / 20 (${sub.percentage === null || sub.percentage === undefined ? '-' : sub.percentage}%)`
+    ],
     [
       'الإجابات الصحيحة / الخاطئة',
-      `${result.correct} صحيحة | ${result.incorrect} خاطئة | الوقت المستغرق: ${result.time}`
-    ]
+      `${sub.correct ?? 0} صحيحة | ${sub.incorrect ?? 0} خاطئة | الوقت: ${sub.time || '-'}`
+    ],
+    ['تاريخ الإرسال', formatDateTime(sub.submittedAt)],
+    ['الوضع', sub.mode === 'exam' ? 'Mod Peperiksaan' : 'Mod Latihan']
   ];
 
   rows.forEach(([label, value]) => {
@@ -81,22 +122,23 @@ function buildAnswerScriptElement({ result, attempt }) {
   });
   root.appendChild(summary);
 
-  if (isExam) {
-    const note = el(
-      'div',
-      {
-        background: '#fffbeb',
-        border: '1px solid #fde68a',
-        borderRadius: '10px',
-        padding: '14px 16px',
-        fontSize: '13px',
-        color: '#92400e',
-        marginBottom: '18px'
-      },
-      'وضع الامتحان: تم احتساب الدرجة بواسطة الخادم ولا تتوفر تفاصيل الإجابات. ' +
-        '(Mod peperiksaan: markah disahkan pelayan; semakan jawapan terperinci tidak dipaparkan.)'
+  /* ------------------------- Questions and answers ---------------------- */
+  if (!list.length) {
+    root.appendChild(
+      el(
+        'div',
+        {
+          background: '#fffbeb',
+          border: '1px solid #fde68a',
+          borderRadius: '10px',
+          padding: '14px 16px',
+          fontSize: '13px',
+          color: '#92400e',
+          marginBottom: '18px'
+        },
+        'لا تتوفر تفاصيل الإجابات لهذا السجل. (Tiada butiran jawapan terperinci untuk rekod ini.)'
+      )
     );
-    root.appendChild(note);
   } else {
     const sectionTitle = el(
       'div',
@@ -112,17 +154,9 @@ function buildAnswerScriptElement({ result, attempt }) {
     );
     root.appendChild(sectionTitle);
 
-    const list = el('div', {});
-    const byQ = new Map(details.map((item) => [Number(item.q), item]));
-    const sequence = Array.isArray(order) && order.length ? order : questions.map((q) => q.id);
-    let number = 0;
-
-    sequence.forEach((qid) => {
-      const question = questions.find((item) => item.id === qid);
-      const detail = byQ.get(Number(qid));
-      if (!question || !detail) return;
-      number += 1;
-
+    const listBox = el('div', {});
+    list.forEach((detail, index) => {
+      const number = index + 1;
       const block = el('div', {
         marginBottom: '12px',
         paddingBottom: '10px',
@@ -131,37 +165,59 @@ function buildAnswerScriptElement({ result, attempt }) {
         pageBreakInside: 'avoid'
       });
 
-      const qLine = el('div', { marginBottom: '3px', fontSize: '15px', lineHeight: '1.9' });
+      const qLine = el('div', { marginBottom: '4px', fontSize: '15px', lineHeight: '1.9' });
       qLine.appendChild(el('strong', { color: '#047857' }, `السؤال ${number}: `));
-      qLine.appendChild(el('span', { unicodeBidi: 'plaintext' }, question.q));
+      qLine.appendChild(
+        el('span', { unicodeBidi: 'plaintext' }, detail.question || 'نص السؤال غير متوفر')
+      );
       block.appendChild(qLine);
 
-      const optionsLine = el('div', { color: '#475569', marginBottom: '3px', fontSize: '12px' });
-      optionsLine.textContent = `الخيارات: ${question.options.join('  •  ')}`;
-      block.appendChild(optionsLine);
-
-      const selected = detail.selected;
-      const selectedText =
-        selected === null || selected === undefined
-          ? 'لم يتم الإجابة'
-          : Array.isArray(question.options)
-            ? question.options[selected]
-            : '-';
-      const correctText =
-        Array.isArray(question.options) && detail.correct !== undefined
-          ? question.options[detail.correct]
-          : '-';
+      if (detail.options.length) {
+        const optionsBox = el('div', { marginBottom: '5px', fontSize: '13px' });
+        detail.options.forEach((option, optionIndex) => {
+          const isCorrectOption = detail.correct === optionIndex;
+          const isSelectedWrong = detail.selected === optionIndex && !isCorrectOption;
+          const style = {
+            padding: '1px 6px',
+            marginBottom: '2px',
+            borderRadius: '6px',
+            color: isCorrectOption ? '#166534' : isSelectedWrong ? '#b91c1c' : '#475569',
+            fontWeight: isCorrectOption || isSelectedWrong ? '700' : '400',
+            background: isCorrectOption ? '#f0fdf4' : isSelectedWrong ? '#fef2f2' : 'transparent'
+          };
+          const row = el('div', style);
+          row.appendChild(el('strong', {}, `${OPTION_LETTERS[optionIndex] || optionIndex + 1}) `));
+          row.appendChild(el('span', { unicodeBidi: 'plaintext' }, option));
+          if (isCorrectOption) {
+            row.appendChild(el('span', { color: '#166534' }, '  — الإجابة الصحيحة'));
+          } else if (detail.selected === optionIndex) {
+            row.appendChild(el('span', { color: '#b91c1c' }, '  — إجابة الطالب'));
+          }
+          optionsBox.appendChild(row);
+        });
+        block.appendChild(optionsBox);
+      }
 
       const answerRow = el('div', { marginBottom: '2px' });
       answerRow.appendChild(el('strong', {}, 'إجابة الطالب: '));
+      const selectedMissing = detail.selected === null;
       answerRow.appendChild(
-        el('span', { color: detail.isCorrect ? '#166534' : '#b91c1c', fontWeight: '700' }, selectedText)
+        el(
+          'span',
+          {
+            color: selectedMissing ? '#64748b' : detail.isCorrect ? '#166534' : '#b91c1c',
+            fontWeight: selectedMissing ? '400' : '700'
+          },
+          selectedMissing ? 'لم يتم الإجابة' : optionText(detail, detail.selected)
+        )
       );
       block.appendChild(answerRow);
 
       const correctRow = el('div', { marginBottom: '2px' });
       correctRow.appendChild(el('strong', {}, 'الإجابة الصحيحة: '));
-      correctRow.appendChild(el('span', { color: '#166534', fontWeight: '700' }, correctText));
+      correctRow.appendChild(
+        el('span', { color: '#166534', fontWeight: '700' }, optionText(detail, detail.correct))
+      );
       block.appendChild(correctRow);
 
       const resultRow = el('div', { marginBottom: '2px' });
@@ -169,8 +225,11 @@ function buildAnswerScriptElement({ result, attempt }) {
       resultRow.appendChild(
         el(
           'span',
-          { color: detail.isCorrect ? '#166534' : '#b91c1c', fontWeight: '700' },
-          detail.isCorrect ? 'صحيح' : 'خطأ'
+          {
+            color: detail.isCorrect ? '#166534' : selectedMissing ? '#64748b' : '#b91c1c',
+            fontWeight: '700'
+          },
+          detail.isCorrect ? 'صحيح' : selectedMissing ? 'لم يتم الإجابة' : 'خطأ'
         )
       );
       block.appendChild(resultRow);
@@ -182,23 +241,29 @@ function buildAnswerScriptElement({ result, attempt }) {
         block.appendChild(explanation);
       }
 
-      list.appendChild(block);
+      listBox.appendChild(block);
     });
-
-    root.appendChild(list);
+    root.appendChild(listBox);
   }
 
-  const footer = el(
-    'div',
-    { marginTop: '16px', paddingTop: '10px', borderTop: '1px solid #e2e8f0', fontSize: '11px', color: '#64748b' },
-    `تم الإنشاء بواسطة نظام الاختبار — ${new Date().toLocaleString('ms-MY')}`
+  root.appendChild(
+    el(
+      'div',
+      {
+        marginTop: '16px',
+        paddingTop: '10px',
+        borderTop: '1px solid #e2e8f0',
+        fontSize: '11px',
+        color: '#64748b'
+      },
+      `تم الإنشاء بواسطة UjianDQ — ${new Date().toLocaleString('ms-MY')}`
+    )
   );
-  root.appendChild(footer);
 
   return root;
 }
 
-async function renderElementToPdf(element, filename) {
+async function renderElementToPdfBlob(element) {
   if (document.fonts && document.fonts.ready) {
     try {
       await document.fonts.ready;
@@ -228,8 +293,7 @@ async function renderElementToPdf(element, filename) {
   if (fullHeight <= contentHeight) {
     const imageData = canvas.toDataURL('image/png');
     pdf.addImage(imageData, 'PNG', margin, margin, contentWidth, fullHeight);
-    pdf.save(filename);
-    return;
+    return pdf.output('blob');
   }
 
   const sliceHeightPx = Math.floor(contentHeight / scale);
@@ -257,39 +321,49 @@ async function renderElementToPdf(element, filename) {
     );
     const sliceImage = sliceCanvas.toDataURL('image/png');
     if (pageIndex > 0) pdf.addPage();
-    pdf.addImage(
-      sliceImage,
-      'PNG',
-      margin,
-      margin,
-      contentWidth,
-      currentSlicePx * scale
-    );
+    pdf.addImage(sliceImage, 'PNG', margin, margin, contentWidth, currentSlicePx * scale);
     renderedPx += currentSlicePx;
     pageIndex += 1;
   }
 
-  pdf.save(filename);
+  return pdf.output('blob');
 }
 
-export async function downloadResultPdf({ result, attempt }) {
-  const { student } = attempt;
-  const element = buildAnswerScriptElement({ result, attempt });
+export function answerScriptFilename(submission) {
+  const sub = submission || {};
+  return `Skrip_Jawapan_${sanitizeFilenamePart(sub.matric)}_${sanitizeFilenamePart(sub.name)}.pdf`;
+}
+
+/** Builds a single lecturer answer-script PDF and returns it as a Blob. */
+export async function buildAnswerScriptPdfBlob({ submission, details, sessionName = '' }) {
+  const element = buildAnswerScriptElement({ submission, details, sessionName });
   document.body.appendChild(element);
   try {
-    const filePart = sanitizePart(`${student.matric}_${student.className}_${student.name}`);
-    const filename = `Skrip_Jawapan_${filePart}.pdf`;
-    await renderElementToPdf(element, filename);
+    return await renderElementToPdfBlob(element);
   } finally {
     element.remove();
   }
 }
 
-function sanitizePart(value) {
-  return (
-    String(value || '')
-      .replace(/[\\/:*?"<>|]+/g, '')
-      .replace(/\s+/g, '_')
-      .slice(0, 60) || 'pelajar'
-  );
+/** Builds a single lecturer answer-script PDF and returns its raw bytes (for ZIP). */
+export async function buildAnswerScriptPdfBytes(options) {
+  const blob = await buildAnswerScriptPdfBlob(options);
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export async function downloadResultPdf(options) {
+  const blob = await buildAnswerScriptPdfBlob(options);
+  downloadBlob(blob, answerScriptFilename(options.submission));
 }

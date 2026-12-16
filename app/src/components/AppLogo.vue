@@ -19,7 +19,7 @@ defineProps({
       ></span>
     </span>
     <div v-if="!compact" class="leading-tight">
-      <p class="text-sm font-extrabold tracking-tight" :class="dark ? 'text-white' : 'text-slate-900'">Ujian DTP</p>
+      <p class="text-sm font-extrabold tracking-tight" :class="dark ? 'text-white' : 'text-slate-900'">UjianDQ</p>
       <p class="text-[11px] font-medium" :class="dark ? 'text-emerald-100/80' : 'text-slate-500'">
         Ulum Quran · Sistem Penilaian
       </p>

@@ -1,8 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import {
   ShieldCheck,
-  Download,
   CheckCircle2,
   XCircle,
   Minus,
@@ -10,25 +9,19 @@ import {
   Trophy,
   Target,
   ListChecks,
-  ExternalLink,
-  FolderUp,
   LockKeyhole,
   Sparkles,
   ArrowLeft,
-  FileText
+  Send
 } from '@lucide/vue';
 import AppLogo from '../AppLogo.vue';
-import AppSpinner from '../AppSpinner.vue';
 import { formatScore } from '../../lib/format';
-import { toastSuccess, toastError } from '../../lib/toast';
 
 const props = defineProps({
   result: { type: Object, required: true },
   attempt: { type: Object, required: true }
 });
 const emit = defineEmits(['restart']);
-
-const pdfLoading = ref(false);
 
 const student = computed(() => props.attempt.student || {});
 const config = computed(() => props.attempt.config || {});
@@ -96,20 +89,6 @@ const reviewItems = computed(() => {
     .filter(Boolean);
 });
 
-async function downloadPdf() {
-  if (pdfLoading.value) return;
-  pdfLoading.value = true;
-  try {
-    const { downloadResultPdf } = await import('../../lib/pdf.js');
-    await downloadResultPdf({ result: props.result, attempt: props.attempt });
-    toastSuccess('PDF skrip jawapan berjaya dijana.');
-  } catch (error) {
-    console.error('Gagal menjana PDF:', error);
-    toastError('Maaf, PDF gagal dijana. Sila cuba lagi.');
-  } finally {
-    pdfLoading.value = false;
-  }
-}
 </script>
 
 <template>
@@ -223,48 +202,24 @@ async function downloadPdf() {
         <p class="font-medium leading-relaxed">{{ motivation.text }}</p>
       </div>
 
-      <!-- Actions / drive -->
+      <!-- Submission acknowledgement -->
       <section class="card mb-6 p-5 sm:p-6">
-        <div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div class="min-w-0">
-            <h2 class="flex items-center gap-2 text-base font-bold text-slate-900">
-              <FileText class="h-4 w-4 text-emerald-700" />
-              Skrip Jawapan PDF
-            </h2>
-            <p class="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-500">
-              Muat turun skrip jawapan anda dalam format PDF Bahasa Arab sebagai rekod dan untuk diserahkan kepada pensyarah.
-            </p>
-            <div v-if="config.driveLink" class="mt-3">
-              <a
-                :href="config.driveLink"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 underline decoration-emerald-300 underline-offset-4 hover:text-emerald-900"
-              >
-                <FolderUp class="h-4 w-4" />
-                Muat Naik ke Google Drive Pensyarah
-                <ExternalLink class="h-3.5 w-3.5" />
-              </a>
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-start gap-3">
+            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100">
+              <Send class="h-4 w-4" />
+            </span>
+            <div class="min-w-0">
+              <h2 class="text-base font-bold text-slate-900">Jawapan telah dihantar</h2>
+              <p class="mt-1 max-w-xl text-sm leading-relaxed text-slate-500">
+                Markah anda telah direkodkan oleh pensyarah. Anda boleh menutup halaman ini selepas selesai.
+              </p>
             </div>
-            <p v-else class="mt-3 text-xs text-slate-400">Pautan Google Drive belum disediakan. Sila serahkan PDF kepada pensyarah.</p>
           </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" class="btn-secondary" @click="emit('restart')">
-              <ArrowLeft class="h-4 w-4" />
-              Kembali
-            </button>
-            <button type="button" class="btn-primary" :disabled="pdfLoading" @click="downloadPdf">
-              <template v-if="pdfLoading">
-                <AppSpinner size="h-4 w-4" />
-                Menjana PDF...
-              </template>
-              <template v-else>
-                <Download class="h-4 w-4" />
-                Muat Turun Skrip Jawapan (PDF)
-              </template>
-            </button>
-          </div>
+          <button type="button" class="btn-secondary shrink-0" @click="emit('restart')">
+            <ArrowLeft class="h-4 w-4" />
+            Kembali
+          </button>
         </div>
       </section>
 

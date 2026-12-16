@@ -83,5 +83,12 @@ export const api = {
   adminSaveSettings: (token, settings) => post('admin_save_settings', { token, settings }),
   adminSaveRoster: (token, roster) => post('admin_save_roster', { token, roster }),
   adminChangePassword: (token, currentPassword, newPassword) =>
-    post('admin_change_password', { token, currentPassword, newPassword })
+    post('admin_change_password', { token, currentPassword, newPassword }),
+
+  adminGetQuestions: (token) => post('admin_get_questions', { token }),
+  adminSaveQuestions: (token, questions) => post('admin_save_questions', { token, questions }, { timeout: 60000 }),
+  adminResults: (token, sessionId) => post('admin_results', { token, sessionId }),
+  adminResultDetail: (token, row) => post('admin_result_detail', { token, row }),
+  adminArchiveSession: (token, { newName = '', force = false } = {}) =>
+    post('admin_archive_session', { token, newName, force }, { timeout: 60000 })
 };
