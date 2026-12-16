@@ -1,11 +1,12 @@
 /**
- * UJIAN DTP — Apps Script backend (v1.0.0)
+ * UJIAN DTP — Apps Script backend (v1.1.0)
  *
  * Bound to the exam spreadsheet. Reads private tabs and acts as the
  * authoritative grader. The browser never needs the answer key.
  *
  * Tabs required (names are configurable in SHEETS below):
  *   Config      — published, display values (kod, subjek, semester, max_time, mode, total_min, link_gdrive)
+ *   Settings    — PRIVATE, key | value (access_code, code_mode, require_roster)
  *   Soalan      — PRIVATE, questions INCLUDING jawapan/keterangan
  *   Roster      — PRIVATE, matric | name | className | code | active
  *   Attempts    — PRIVATE, one row per started attempt
@@ -20,6 +21,7 @@
 
 const SHEETS = {
   CONFIG: 'Config',
+  SETTINGS: 'Settings',
   QUESTIONS: 'Soalan',
   ROSTER: 'Roster',
   ATTEMPTS: 'Attempts',
@@ -29,7 +31,7 @@ const SHEETS = {
 const MAX_TOTAL_MARKS = 20;
 const SUBMIT_GRACE_MS = 2 * 60 * 1000; // 2 min grace for the submit request itself
 const DEFAULT_TOTAL_MIN = 120;
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 /* ============================ HTTP entry points ============================ */
 
@@ -239,18 +241,49 @@ function requireAccess_(data) {
   if (!matric) return err_('Nombor matrik diperlukan.');
   if (!code) return err_('Kod akses diperlukan.');
 
-  var student = loadRoster_()[matric];
-  if (!student) return err_('Matrik tidak didaftarkan.');
-  if (!isActive_(student.active)) return err_('Akaun pelajar tidak aktif.');
-  if (!student.code) return err_('Kod akses belum ditetapkan untuk matrik ini.');
-  if (student.code !== code) return err_('Kod akses tidak sah.');
+  var settings = getSettings_();
+  var codeMode = String(settings.code_mode || 'shared').trim().toLowerCase();
+  var roster = loadRoster_();
+  var student = roster[matric] || null;
 
+  // Per-student codes (optional mode, kept for flexibility).
+  if (codeMode === 'per_student') {
+    if (!student) return err_('Matrik tidak didaftarkan.');
+    if (!isActive_(student.active)) return err_('Akaun pelajar tidak aktif.');
+    if (!student.code) return err_('Kod akses belum ditetapkan untuk matrik ini.');
+    if (student.code !== code) return err_('Kod akses tidak sah.');
+    return ok_({ student: student });
+  }
+
+  // Shared code mode (default): one code for the whole class, roster is the allowlist.
+  var expected = String(settings.access_code == null ? '' : settings.access_code).trim();
+  if (!expected) return err_('Kod akses bersama belum ditetapkan dalam tab Settings.');
+  if (code !== expected) return err_('Kod akses tidak sah.');
+
+  if (!student) {
+    if (isTrue_(settings.require_roster, true)) return err_('Matrik tidak didaftarkan.');
+    // Optional self-registration fallback. Off unless require_roster is explicitly false.
+    student = {
+      matric: matric,
+      name: String(data.name || '').trim(),
+      className: String(data.className || '').trim(),
+      code: '',
+      active: 'ya'
+    };
+  }
+  if (!isActive_(student.active)) return err_('Akaun pelajar tidak aktif.');
   return ok_({ student: student });
 }
 
 function isActive_(value) {
   var v = String(value == null ? '' : value).trim().toLowerCase();
   return v === '' || v === 'ya' || v === 'yes' || v === 'true' || v === '1';
+}
+
+function isTrue_(value, defaultValue) {
+  var v = String(value == null ? '' : value).trim().toLowerCase();
+  if (v === '') return !!defaultValue;
+  return v === 'ya' || v === 'yes' || v === 'true' || v === '1';
 }
 
 /* ================================= Sheets ================================= */
@@ -353,14 +386,30 @@ function findAttemptByMatric_(matric) {
   return found;
 }
 
-function getSheet_(name) {
+function getSpreadsheet_() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('SPREADSHEET_ID');
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('Spreadsheet tidak dijumpai. Tetapkan SPREADSHEET_ID dalam Script Properties.');
-  var sh = ss.getSheetByName(name);
+  return ss;
+}
+
+function getSheet_(name) {
+  var sh = getSpreadsheet_().getSheetByName(name);
   if (!sh) throw new Error('Tab "' + name + '" tidak dijumpai.');
   return sh;
+}
+
+function getSettings_() {
+  var sh = getSpreadsheet_().getSheetByName(SHEETS.SETTINGS);
+  if (!sh) return {};
+  var values = sh.getDataRange().getValues();
+  var map = {};
+  for (var i = 1; i < values.length; i++) {
+    var key = String(values[i][0] == null ? '' : values[i][0]).trim().toLowerCase().replace(/\s+/g, '_');
+    if (key) map[key] = values[i][1];
+  }
+  return map;
 }
 
 /* =============================== Helpers ================================== */
@@ -478,16 +527,26 @@ function msg_(err) {
 /* ============================ One-time setup ============================== */
 
 function setupTestData() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('Jalankan fungsi ini dari projek Apps Script yang terikat pada spreadsheet.');
+  var ss = getSpreadsheet_();
+  ensureSheet_(ss, SHEETS.SETTINGS, ['key', 'value']);
   ensureSheet_(ss, SHEETS.ROSTER, ['matric', 'name', 'className', 'code', 'active']);
   ensureSheet_(ss, SHEETS.ATTEMPTS, ['token', 'matric', 'start', 'expires', 'orderJson', 'used', 'score']);
   ensureSheet_(ss, SHEETS.SUBMISSIONS, [
     'submittedAt', 'token', 'matric', 'name', 'className', 'kod', 'subject', 'semester',
     'score', 'percentage', 'correct', 'incorrect', 'time', 'detailsJson'
   ]);
-  var message = 'Siap. Tab Roster, Attempts dan Submissions telah disediakan. '
-    + 'Tambah baris pelajar ujian dalam tab Roster.';
+
+  var settings = ss.getSheetByName(SHEETS.SETTINGS);
+  if (settings.getLastRow() < 2) {
+    settings.getRange(2, 1, 3, 2).setValues([
+      ['access_code', ''],
+      ['code_mode', 'shared'],
+      ['require_roster', 'ya']
+    ]);
+  }
+
+  var message = 'Siap. Tab Settings, Roster, Attempts dan Submissions telah disediakan. '
+    + 'Isi access_code dalam tab Settings, dan tambah senarai pelajar dalam tab Roster.';
   try {
     SpreadsheetApp.getUi().alert(message);
   } catch (e) {
