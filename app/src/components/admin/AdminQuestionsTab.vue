@@ -14,7 +14,11 @@ import {
   ClipboardPaste,
   RefreshCw,
   Check,
-  Layers
+  Layers,
+  GripVertical,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown
 } from '@lucide/vue';
 import AppModal from '../AppModal.vue';
 import AppSpinner from '../AppSpinner.vue';
@@ -57,6 +61,11 @@ const locked = computed(() => Number(activeAttempts.value || 0) > 0);
 const readOnly = computed(() => locked.value || saving.value);
 const dirty = computed(() => loaded.value && questionsSignature(rows.value) !== baseline.value);
 const atLimit = computed(() => rows.value.length >= MAX_QUESTIONS);
+
+/** Expanded card keys — collapsed by default for easier scanning. */
+const expanded = ref({});
+const dragFromIndex = ref(-1);
+const dragOverIndex = ref(-1);
 
 watch(dirty, (value) => {
   emit('dirty-change', value);
@@ -108,11 +117,58 @@ function applyQuestionsFromServer(list, meta) {
   baseline.value = questionsSignature(rows.value);
   loaded.value = true;
   showErrors.value = false;
+  expanded.value = {};
+  dragFromIndex.value = -1;
+  dragOverIndex.value = -1;
   if (meta) {
     if (meta.activeAttempts !== undefined) activeAttempts.value = Number(meta.activeAttempts) || 0;
     if (meta.session) applySession(meta.session);
   }
   emit('dirty-change', false);
+}
+
+function isExpanded(key) {
+  return !!expanded.value[key];
+}
+
+function setExpanded(key, value) {
+  if (!key) return;
+  expanded.value = { ...expanded.value, [key]: !!value };
+}
+
+function toggleExpanded(key) {
+  setExpanded(key, !isExpanded(key));
+}
+
+function expandAll() {
+  const next = {};
+  rows.value.forEach((row) => {
+    next[row._key] = true;
+  });
+  expanded.value = next;
+}
+
+function collapseAll() {
+  expanded.value = {};
+}
+
+function expandProblemRows() {
+  const next = { ...expanded.value };
+  rows.value.forEach((row) => {
+    if (problemMap.value.has(row._key)) next[row._key] = true;
+  });
+  expanded.value = next;
+}
+
+function previewText(row) {
+  const text = String(row?.q || '').trim();
+  if (!text) return 'Soalan belum diisi — klik untuk sunting';
+  return text;
+}
+
+function filledOptionCount(row) {
+  const options = Array.isArray(row?.options) ? row.options : [];
+  return options.filter((opt) => String(opt || '').trim()).length;
 }
 
 async function loadQuestions({ silent = false } = {}) {
@@ -164,6 +220,7 @@ function addQuestion() {
   };
   rows.value.push(row);
   showErrors.value = false;
+  setExpanded(row._key, true);
   nextTick(() => {
     const node = document.querySelector(`[data-q-key="${row._key}"] textarea[data-field="q"]`);
     if (node) {
@@ -177,6 +234,9 @@ function removeQuestion(index) {
   if (readOnly.value) return;
   const row = rows.value[index];
   if (!row) return;
+  const next = { ...expanded.value };
+  delete next[row._key];
+  expanded.value = next;
   rows.value.splice(index, 1);
 }
 
@@ -188,10 +248,55 @@ function moveQuestion(index, delta) {
   rows.value.splice(target, 0, item);
 }
 
+function onDragStart(event, index) {
+  if (readOnly.value) {
+    event.preventDefault();
+    return;
+  }
+  dragFromIndex.value = index;
+  dragOverIndex.value = index;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', String(index));
+  try {
+    const card = event.currentTarget?.closest?.('[data-q-key]');
+    if (card) event.dataTransfer.setDragImage(card, 24, 24);
+  } catch {
+    /* ignore setDragImage failures */
+  }
+}
+
+function onDragOver(event, index) {
+  if (readOnly.value || dragFromIndex.value < 0) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  if (dragOverIndex.value !== index) dragOverIndex.value = index;
+}
+
+function onDrop(event, index) {
+  event.preventDefault();
+  if (readOnly.value) {
+    dragFromIndex.value = -1;
+    dragOverIndex.value = -1;
+    return;
+  }
+  const from = dragFromIndex.value;
+  dragFromIndex.value = -1;
+  dragOverIndex.value = -1;
+  if (from < 0 || from === index || from >= rows.value.length) return;
+  const [item] = rows.value.splice(from, 1);
+  rows.value.splice(index, 0, item);
+}
+
+function onDragEnd() {
+  dragFromIndex.value = -1;
+  dragOverIndex.value = -1;
+}
+
 function resetQuestions() {
   if (readOnly.value || !dirty.value) return;
   rows.value = questionsFromApi(savedRows.value);
   showErrors.value = false;
+  expanded.value = {};
   toastInfo('Perubahan soalan telah dibatalkan.', 2600);
 }
 
@@ -204,6 +309,7 @@ async function saveQuestions() {
   showErrors.value = true;
   const errors = validationErrors.value;
   if (errors.length) {
+    expandProblemRows();
     toastError(
       errors.length > 1 ? `${errors[0]} (+${errors.length - 1} ralat lain)` : errors[0],
       5500
@@ -218,6 +324,7 @@ async function saveQuestions() {
     rows.value = questionsFromApi(serverList);
     savedRows.value = questionsFromApi(serverList);
     baseline.value = questionsSignature(rows.value);
+    expanded.value = {};
     showErrors.value = false;
     activeAttempts.value =
       response.activeAttempts !== undefined
@@ -280,8 +387,12 @@ function applyImport() {
   importAttempted.value = true;
   if (!canImport.value) return;
   const incoming = importRows.value.map((row) => questionFromImport(row));
-  if (importReplace.value) rows.value = incoming;
-  else rows.value.push(...incoming);
+  if (importReplace.value) {
+    rows.value = incoming;
+    expanded.value = {};
+  } else {
+    rows.value.push(...incoming);
+  }
   showErrors.value = false;
   showImport.value = false;
   const skipped = importErrors.value.length;
@@ -320,8 +431,8 @@ onBeforeUnmount(() => {
           <div class="min-w-0">
             <h2 class="panel-title">Soalan Ujian</h2>
             <p class="panel-subtitle">
-              Tambah, sunting, susun semula atau import soalan. Setiap soalan mempunyai empat pilihan jawapan,
-              satu jawapan betul dan keterangan pilihan.
+              Tambah, sunting, susun semula (seret atau anak panah) atau import soalan. Tutup kad untuk imbas
+              senarai dengan pantas; buka untuk sunting empat pilihan, jawapan betul dan keterangan.
             </p>
           </div>
         </div>
@@ -356,10 +467,33 @@ onBeforeUnmount(() => {
           <Plus class="h-4 w-4" />
           Tambah Soalan
         </button>
+        <button
+          type="button"
+          class="btn-ghost"
+          :disabled="!rows.length"
+          title="Buka semua soalan"
+          @click="expandAll"
+        >
+          <ChevronsUpDown class="h-4 w-4" />
+          Buka Semua
+        </button>
+        <button
+          type="button"
+          class="btn-ghost"
+          :disabled="!rows.length"
+          title="Tutup semua soalan"
+          @click="collapseAll"
+        >
+          <ChevronsDownUp class="h-4 w-4" />
+          Tutup Semua
+        </button>
         <span v-if="atLimit" class="text-xs font-semibold text-amber-700">
           Had maksimum {{ MAX_QUESTIONS }} soalan dicapai.
         </span>
       </div>
+      <p v-if="rows.length" class="mt-3 text-xs leading-relaxed text-slate-400">
+        Seret ikon pegangan untuk menyusun semula. Klik tajuk soalan untuk buka atau tutup kandungan.
+      </p>
 
       <div
         v-if="locked"
@@ -417,32 +551,105 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- Question list -->
-    <div v-else class="space-y-4">
+    <div v-else class="space-y-3" @dragover.prevent>
       <article
         v-for="(row, index) in rows"
         :key="row._key"
         :data-q-key="row._key"
-        class="card p-4 transition sm:p-5"
-        :class="showErrors && problemMap.has(row._key) ? 'border-rose-300 ring-1 ring-rose-200' : ''"
+        class="card overflow-hidden transition"
+        :class="[
+          showErrors && problemMap.has(row._key) ? 'border-rose-300 ring-1 ring-rose-200' : '',
+          dragFromIndex === index ? 'opacity-55 ring-2 ring-emerald-400/60' : '',
+          dragOverIndex === index && dragFromIndex >= 0 && dragFromIndex !== index
+            ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-[#f6f7f3]'
+            : ''
+        ]"
+        @dragover="onDragOver($event, index)"
+        @drop="onDrop($event, index)"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-700 text-xs font-extrabold tabular-nums text-white">
-              {{ index + 1 }}
-            </span>
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Soalan {{ index + 1 }}</span>
-            <span
-              v-if="row.correct >= 0"
-              class="badge bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
-            >
-              <Check class="h-3 w-3" />
-              Jawapan {{ OPTION_LETTERS[row.correct] }}
-            </span>
-          </div>
-          <div class="flex items-center gap-0.5">
+        <!-- Collapsed / header row -->
+        <div
+          class="flex items-start gap-2 px-3 py-3 sm:gap-3 sm:px-4 sm:py-3.5"
+          :class="isExpanded(row._key) ? 'border-b border-slate-100 bg-slate-50/70' : 'bg-white'"
+        >
+          <button
+            type="button"
+            class="mt-0.5 inline-flex h-10 w-8 shrink-0 cursor-grab items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
+            title="Seret untuk menyusun semula"
+            :aria-label="`Seret soalan ${index + 1}`"
+            :draggable="!readOnly"
+            :disabled="readOnly"
+            @click.stop
+            @dragstart="onDragStart($event, index)"
+            @dragend="onDragEnd"
+          >
+            <GripVertical class="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            class="min-w-0 flex-1 rounded-xl text-left transition hover:bg-white/80 focus-visible:outline-none"
+            :aria-expanded="isExpanded(row._key)"
+            :aria-controls="`q-body-${row._key}`"
+            @click="toggleExpanded(row._key)"
+          >
+            <div class="flex items-start gap-2.5 sm:gap-3">
+              <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-700 text-xs font-extrabold tabular-nums text-white">
+                {{ index + 1 }}
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Soalan {{ index + 1 }}
+                  </span>
+                  <span
+                    v-if="row.correct >= 0"
+                    class="badge bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                  >
+                    <Check class="h-3 w-3" />
+                    Jawapan {{ OPTION_LETTERS[row.correct] }}
+                  </span>
+                  <span
+                    v-else
+                    class="badge bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+                  >
+                    Tiada jawapan betul
+                  </span>
+                  <span
+                    v-if="showErrors && problemMap.has(row._key)"
+                    class="badge bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                  >
+                    <AlertTriangle class="h-3 w-3" />
+                    Tidak lengkap
+                  </span>
+                  <span class="badge bg-slate-50 text-slate-500 ring-1 ring-slate-200">
+                    {{ filledOptionCount(row) }}/4 pilihan
+                  </span>
+                </div>
+                <p
+                  class="mt-1 font-arabic text-base leading-relaxed text-slate-800"
+                  :class="isExpanded(row._key) ? 'line-clamp-1' : 'line-clamp-2'"
+                  dir="auto"
+                >
+                  {{ previewText(row) }}
+                </p>
+              </div>
+              <span
+                class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition"
+                :class="isExpanded(row._key) ? 'bg-white text-emerald-700 ring-1 ring-emerald-100' : ''"
+              >
+                <ChevronDown
+                  class="h-4 w-4 transition-transform duration-200"
+                  :class="isExpanded(row._key) ? 'rotate-180' : ''"
+                />
+              </span>
+            </div>
+          </button>
+
+          <div class="flex shrink-0 items-center gap-0.5" @click.stop>
             <button
               type="button"
-              class="btn-icon"
+              class="btn-icon !h-9 !w-9"
               title="Alih ke atas"
               :aria-label="`Alih soalan ${index + 1} ke atas`"
               :disabled="readOnly || index === 0"
@@ -452,7 +659,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="btn-icon"
+              class="btn-icon !h-9 !w-9"
               title="Alih ke bawah"
               :aria-label="`Alih soalan ${index + 1} ke bawah`"
               :disabled="readOnly || index === rows.length - 1"
@@ -462,7 +669,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="btn-icon hover:!bg-rose-50 hover:!text-rose-600"
+              class="btn-icon !h-9 !w-9 hover:!bg-rose-50 hover:!text-rose-600"
               title="Padam soalan"
               :aria-label="`Padam soalan ${index + 1}`"
               :disabled="readOnly"
@@ -473,7 +680,12 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="mt-4 space-y-4">
+        <!-- Expanded editor -->
+        <div
+          v-show="isExpanded(row._key)"
+          :id="`q-body-${row._key}`"
+          class="space-y-4 px-4 py-4 sm:px-5"
+        >
           <div>
             <label :for="`q-text-${row._key}`" class="label">Teks Soalan</label>
             <textarea
