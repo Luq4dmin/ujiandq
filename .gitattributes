@@ -1,0 +1,14 @@
+# Normalize line endings: LF in the repo and in working trees on all OSes.
+# Keeps the committed Pages bundle byte-identical to fresh builds on Linux CI
+# and Windows dev machines (mismatched CRLF/LF was causing false build-drift).
+* text=auto eol=lf
+
+# Fonts and other binaries must never be touched.
+*.woff binary
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
