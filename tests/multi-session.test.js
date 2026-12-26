@@ -444,6 +444,30 @@ test('sessionListForUi_ sorts active sessions first and labels the primary', () 
   assert.equal(list.primary.id, 'sesi-1', 'primary is surfaced separately for the picker');
 });
 
+test('sessionListForUi_ exposes each session’s own paper config', () => {
+  const rows = [
+    sesiRow({
+      id: 'sesi-1', name: 'Sesi Utama', createdAt: '2026-05-01T00:00:00.000Z',
+      mode: 'exam', maxTime: 90, totalMin: 45,
+      kod: 'MAT101', subjek: 'Matematik', semester: '2026/2027', arahan: 'Arahan A'
+    }),
+    sesiRow({ id: 'sesi-2', name: 'Kelas B', createdAt: '2026-05-02T00:00:00.000Z', mode: 'practice', maxTime: 30, totalMin: 20 })
+  ];
+  const world = buildWorld({ sesiRows: rows });
+  const list = JSON.parse(JSON.stringify(world.ctx.sessionListForUi_()));
+  const byId = {};
+  list.sessions.forEach(function (s) { byId[s.id] = s; });
+  assert.equal(byId['sesi-1'].config.mode, 'exam');
+  assert.equal(byId['sesi-1'].config.max_time, 90);
+  assert.equal(byId['sesi-1'].config.total_min, 45);
+  assert.equal(byId['sesi-1'].config.subjek, 'Matematik');
+  assert.equal(byId['sesi-1'].config.arahan, 'Arahan A');
+  assert.equal(byId['sesi-2'].config.mode, 'practice');
+  assert.equal(byId['sesi-2'].config.max_time, 30);
+  assert.equal(byId['sesi-2'].config.total_min, 20);
+  assert.equal(byId['sesi-2'].config.subjek, '', 'empty fields stay empty, not invented');
+});
+
 test('publicConfigAction_ reports the number of active sessions', () => {
   const world = buildWorld();
   const res = call(world, 'publicConfigAction_', {});

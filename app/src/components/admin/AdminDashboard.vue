@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   SlidersHorizontal,
   Settings,
@@ -177,6 +177,74 @@ function syncSessionList(activeSession, archivedSession) {
 const questionCount = computed(() => Number(session.value?.questionCount || 0));
 const activeSessionId = computed(() => String(session.value?.id || ''));
 
+/* ------------------- Global session selection (top bar) ------------------- */
+// The sticky top-bar picker drives which session the Konfigurasi and Soalan
+// tabs edit. Archived sessions stay visible in the Keputusan tab's own filter.
+const selectedSessionId = ref(activeSessionId.value);
+
+const sessionOptions = computed(() =>
+  (Array.isArray(sessions.value) ? sessions.value : []).filter(
+    (item) =>
+      item &&
+      item.id &&
+      String(item.statusRaw || item.status || 'aktif') !== 'arkib' &&
+      item.status !== 'Arkib'
+  )
+);
+
+const selectedSession = computed(() => {
+  const list = Array.isArray(sessions.value) ? sessions.value : [];
+  const found = list.find((item) => item && item.id === selectedSessionId.value);
+  const current =
+    session.value && session.value.id === selectedSessionId.value ? session.value : null;
+  if (found) {
+    // The active session's live attempt count only exists on session.value;
+    // session list rows carry the stored counters.
+    return current ? { ...found, activeAttempts: current.activeAttempts } : found;
+  }
+  if (current) return current;
+  return session.value || {};
+});
+
+const selectedQuestionCount = computed(() => Number(selectedSession.value?.questionCount || 0));
+const selectedSubmissionCount = computed(() => Number(selectedSession.value?.submissionCount || 0));
+const selectedActiveAttempts = computed(() => Number(selectedSession.value?.activeAttempts || 0));
+const selectedConfig = computed(() => selectedSession.value?.config || null);
+
+function configForSession(id) {
+  const list = Array.isArray(sessions.value) ? sessions.value : [];
+  const found = list.find((item) => item && item.id === id);
+  return found && found.config ? found.config : null;
+}
+
+function applySelectedSessionConfig() {
+  const cfg = configForSession(selectedSessionId.value);
+  if (cfg) setSavedConfig(cfg);
+}
+
+function ensureSelectedSessionValid() {
+  const opts = sessionOptions.value;
+  if (opts.some((item) => item.id === selectedSessionId.value)) return;
+  selectedSessionId.value = String(activeSessionId.value || (opts[0] && opts[0].id) || '');
+}
+
+function onGlobalSessionChange(event) {
+  const next = String(event.target.value || '');
+  if (!next || next === selectedSessionId.value) return;
+  if (
+    anyDirty.value &&
+    !window.confirm('Terdapat perubahan yang belum disimpan. Menukar sesi akan membuang perubahan tersebut. Teruskan?')
+  ) {
+    event.target.value = selectedSessionId.value;
+    return;
+  }
+  selectedSessionId.value = next;
+}
+
+watch(selectedSessionId, () => {
+  applySelectedSessionConfig();
+});
+
 /* ------------------------------- Saving flags ----------------------------- */
 const savingConfig = ref(false);
 const savingSettings = ref(false);
@@ -209,7 +277,7 @@ const tabs = computed(() => [
     label: 'Soalan',
     icon: ListChecks,
     dirty: questionsDirty.value,
-    count: questionCount.value,
+    count: selectedQuestionCount.value,
     hint: 'Tambah, susun & import soalan'
   },
   {
@@ -252,6 +320,7 @@ function activateTab(key) {
 
 /* ------------------------------- Initialise ------------------------------- */
 setSavedConfig(props.bootstrap.config || {});
+applySelectedSessionConfig();
 setSavedSettings(props.bootstrap.settings || {});
 setRosterFromApi(props.bootstrap.roster || []);
 
@@ -278,17 +347,17 @@ function onQuestionsDirty(value) {
 }
 
 function onQuestionsSession(next) {
-  if (!next || typeof next !== 'object') return;
-  setSessionState(next);
-  if (next.id) {
-    syncSessionList({
-      id: next.id,
-      name: next.name,
-      status: next.status || 'aktif',
-      createdAt: next.createdAt || '',
-      archivedAt: next.archivedAt || ''
-    });
+  if (!next || typeof next !== 'object' || !next.id) return;
+  // The Soalan tab can edit any selected session, so merge stats into that
+  // session's row in the list instead of always overwriting the active one.
+  const idx = sessions.value.findIndex((item) => item && item.id === next.id);
+  if (idx !== -1) {
+    const { status, statusRaw, ...rest } = next;
+    sessions.value[idx] = { ...sessions.value[idx], ...rest };
+  } else {
+    sessions.value.unshift({ ...next });
   }
+  if (next.id === activeSessionId.value) setSessionState(next);
 }
 
 /* --------------------------------- Config --------------------------------- */
@@ -297,9 +366,17 @@ async function saveConfig() {
   savingConfig.value = true;
   try {
     const payload = configSnapshot(config);
-    const response = await api.adminSaveConfig(props.token, payload);
+    const response = await api.adminSaveConfig(props.token, payload, selectedSessionId.value);
     setSavedConfig(response.config || payload);
-    toastSuccess('Konfigurasi ujian berjaya disimpan.');
+    const sid = String(response.sessionId || selectedSessionId.value);
+    const idx = sessions.value.findIndex((item) => item && item.id === sid);
+    if (idx !== -1) {
+      sessions.value[idx] = { ...sessions.value[idx], config: response.config || configSnapshot(config) };
+    }
+    if (response.session && response.session.id === activeSessionId.value) {
+      setSessionState(response.session);
+    }
+    toastSuccess(`Konfigurasi sesi "${selectedSession.value?.name || sid}" berjaya disimpan.`);
   } catch (error) {
     handleApiError(error, 'Gagal menyimpan konfigurasi.');
   } finally {
@@ -397,7 +474,6 @@ function resetRoster() {
 /* ------------------------------ Archive session ---------------------------- */
 async function refreshBootstrapData() {
   const data = await api.adminBootstrap(props.token);
-  setSavedConfig(data.config || {});
   setSavedSettings(data.settings || {});
   setRosterFromApi(data.roster || []);
   setSessionState(data.session || {});
@@ -405,6 +481,8 @@ async function refreshBootstrapData() {
   if (data.primarySession && typeof data.primarySession === 'object') {
     primarySession.value = { ...data.primarySession };
   }
+  ensureSelectedSessionValid();
+  setSavedConfig(configForSession(selectedSessionId.value) || data.config || {});
   if (questionsTabRef.value) await questionsTabRef.value.reload();
   questionsDirty.value = false;
 }
@@ -525,26 +603,26 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Active session -->
+      <!-- Selected session (follows the top-bar picker) -->
       <div class="px-4 pt-4">
         <div class="rounded-2xl border border-emerald-100 bg-emerald-50/70 px-3.5 py-3">
           <p class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">
             <Layers class="h-3 w-3" />
-            Sesi Aktif
+            Sesi Disunting
           </p>
           <p class="mt-1 truncate text-sm font-extrabold text-emerald-950" data-testid="sidebar-session-name">
-            {{ session.name || 'Sesi 1' }}
+            {{ selectedSession.name || 'Sesi 1' }}
           </p>
           <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-emerald-800/80">
-            <span>{{ questionCount }} soalan</span>
+            <span>{{ selectedQuestionCount }} soalan</span>
             <span aria-hidden="true">·</span>
-            <span>{{ session.submissionCount ?? 0 }} keputusan</span>
+            <span>{{ selectedSubmissionCount }} keputusan</span>
           </p>
           <p
-            v-if="Number(session.activeAttempts || 0) > 0"
+            v-if="selectedActiveAttempts > 0"
             class="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"
           >
-            {{ session.activeAttempts }} percubaan aktif
+            {{ selectedActiveAttempts }} percubaan aktif
           </p>
         </div>
       </div>
@@ -631,7 +709,7 @@ onBeforeUnmount(() => {
         <div class="min-w-0 flex-1 leading-tight">
           <p class="truncate text-sm font-extrabold text-slate-900">Panel Pentadbir</p>
           <p class="truncate text-[11px] font-medium text-slate-500">
-            {{ session.name || 'Sesi 1' }} · {{ questionCount }} soalan
+            {{ selectedSession.name || 'Sesi 1' }} · {{ selectedQuestionCount }} soalan
           </p>
         </div>
         <button
@@ -647,6 +725,29 @@ onBeforeUnmount(() => {
         <button type="button" class="btn-icon" aria-label="Log keluar" title="Log keluar" @click="requestLogout">
           <LogOut class="h-4 w-4" />
         </button>
+      </div>
+      <div class="flex items-center gap-2 px-4 pb-2.5">
+        <label
+          class="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200"
+        >
+          <Layers class="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span class="sr-only">Pilih sesi untuk disunting</span>
+          <select
+            class="min-w-0 flex-1 truncate bg-transparent text-sm font-bold text-slate-800 outline-none"
+            :value="selectedSessionId"
+            data-testid="session-topbar-select-mobile"
+            @change="onGlobalSessionChange"
+          >
+            <option v-for="item in sessionOptions" :key="item.id" :value="item.id">
+              {{ item.name || item.id }}{{ item.status === 'Utama' ? ' (Utama)' : '' }}
+            </option>
+          </select>
+        </label>
+        <span
+          class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold tabular-nums text-emerald-800 ring-1 ring-emerald-100"
+        >
+          {{ selectedQuestionCount }} soalan
+        </span>
       </div>
       <nav
         class="flex w-full gap-1 overflow-x-auto px-3 pb-2.5 scrollbar-thin"
@@ -687,6 +788,58 @@ onBeforeUnmount(() => {
 
     <!-- Main content -->
     <main class="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-5 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+      <!-- Global session selector (sticky top bar, desktop) -->
+      <div
+        class="sticky top-0 z-20 -mx-4 mb-5 hidden items-center gap-3 border-b border-slate-200/70 bg-white/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:flex lg:px-8"
+        data-testid="session-topbar"
+      >
+        <span
+          class="flex shrink-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400"
+        >
+          <Layers class="h-3.5 w-3.5 text-emerald-600" />
+          Sesi Disunting
+        </span>
+        <label
+          class="inline-flex min-w-0 max-w-[320px] flex-1 items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200 sm:flex-none"
+        >
+          <span class="sr-only">Pilih sesi untuk disunting</span>
+          <select
+            class="min-w-0 flex-1 truncate bg-transparent text-sm font-bold text-slate-800 outline-none"
+            :value="selectedSessionId"
+            data-testid="session-topbar-select"
+            @change="onGlobalSessionChange"
+          >
+            <option v-for="item in sessionOptions" :key="item.id" :value="item.id">
+              {{ item.name || item.id }}{{ item.status === 'Utama' ? ' (Utama)' : '' }}
+            </option>
+          </select>
+        </label>
+        <div class="hidden min-w-0 items-center gap-2 md:flex">
+          <span
+            class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold tabular-nums text-emerald-800 ring-1 ring-emerald-100"
+          >
+            {{ selectedQuestionCount }} soalan
+          </span>
+          <span
+            v-if="selectedConfig"
+            class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1"
+            :class="
+              selectedConfig.mode === 'exam'
+                ? 'bg-amber-50 text-amber-800 ring-amber-100'
+                : 'bg-sky-50 text-sky-800 ring-sky-100'
+            "
+          >
+            {{ selectedConfig.mode === 'exam' ? 'Mod Peperiksaan' : 'Mod Latihan' }}
+          </span>
+          <span
+            v-if="selectedConfig"
+            class="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2.5 py-1 text-[11px] font-bold tabular-nums text-slate-600 ring-1 ring-slate-200"
+          >
+            {{ selectedConfig.total_min ?? '-' }} minit · {{ selectedConfig.max_time ?? '-' }} saat/soalan
+          </span>
+        </div>
+      </div>
+
       <div class="mb-5 flex flex-col gap-1.5 sm:mb-6">
         <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700">
           Pentadbiran · {{ activeTabMeta.label }}
@@ -697,7 +850,7 @@ onBeforeUnmount(() => {
           </h1>
           <span class="badge bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">
             <Layers class="h-3 w-3" />
-            {{ session.name || 'Sesi 1' }}
+            {{ selectedSession.name || 'Sesi 1' }}
           </span>
         </div>
         <p class="max-w-3xl text-sm leading-relaxed text-slate-500">
@@ -714,7 +867,7 @@ onBeforeUnmount(() => {
         :token="token"
         :session="session"
         :sessions="sessions"
-        :question-count="questionCount"
+        :question-count="selectedQuestionCount"
         @save="saveConfig"
         @reset="resetConfig"
         @archived="onArchived"
@@ -739,6 +892,7 @@ onBeforeUnmount(() => {
         :token="token"
         :sessions="sessions"
         :active-session-id="activeSessionId"
+        :selected-session-id="selectedSessionId"
         @dirty-change="onQuestionsDirty"
         @session-info="onQuestionsSession"
         @auth-error="handleAuthError"

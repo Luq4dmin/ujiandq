@@ -460,6 +460,20 @@ function adminConfigFrom_(cfg) {
   };
 }
 
+// Normalize a Sesi-tab row into the same config shape the admin UI edits,
+// so each session's paper settings can be loaded per session.
+function sessionConfigFor_(session) {
+  return adminConfigFrom_({
+    kod: session.kod,
+    subjek: session.subjek,
+    semester: session.semester,
+    max_time: session.maxTime,
+    total_min: session.totalMin,
+    mode: session.mode,
+    arahan: session.arahan
+  });
+}
+
 function adminSettingsFrom_(settings) {
   var mode = String(settings.code_mode || 'shared').trim().toLowerCase() === 'per_student' ? 'per_student' : 'shared';
   return {
@@ -1087,7 +1101,8 @@ function sessionListForUi_() {
       accessCode: s.accessCode || '',
       attemptCount: s.attemptCount == null ? '' : s.attemptCount,
       submissionCount: s.submissionCount == null ? '' : s.submissionCount,
-      questionCount: count
+      questionCount: count,
+      config: sessionConfigFor_(s)
     };
   });
   // Active sessions first (so multi-session pickers surface them), newest
@@ -1158,7 +1173,8 @@ function sessionInfo_(session) {
     attemptCount: totalAttempts,
     submissionCount: subCount,
     questionCount: questionCount,
-    studentCount: studentCount
+    studentCount: studentCount,
+    config: sessionConfigFor_(session)
   };
 }
 
