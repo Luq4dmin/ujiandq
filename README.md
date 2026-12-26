@@ -28,6 +28,10 @@ app/                       Sumber front-end Vue 3 + Vite + Tailwind CSS v4
   src/components/admin/    AdminLogin, AdminDashboard, AdminConfigTab, AdminQuestionsTab,
                            AdminRosterTab, AdminSettingsTab, AdminResultsTab
 apps-script/Code.gs        Backend Apps Script v2.0.0 (satu fail, tampal ke editor Apps Script)
+tests/                     Unit test logik tulen backend (node:test, tanpa dependensi)
+  helpers/load-code.js     Memuatkan Code.gs dalam vm sandbox dengan perkhidmatan Apps Script dipalsukan
+  *.test.js                parseAnswers_, normalizeQuestionsInput_, submissionSummary_, helper validasi, dll.
+package.json (root)        Skrip `npm test` untuk test suite backend sahaja (tiada build di root)
 ```
 
 > Jangan edit `index.html` atau `assets/` secara manual. Semua perubahan UI dibuat dalam `app/` dan dibina semula.
@@ -55,6 +59,30 @@ bun run build
 ```
 
 - URL backend lalai dipin dalam `app/src/lib/api.js` (`DEFAULT_BACKEND_URL`).
+
+### Ujian unit backend (`Code.gs`)
+
+Backend diuji **terhadap kod produksi sebenar** — tiada kod diekstrak atau diduplikasi:
+
+- `tests/helpers/load-code.js` memuatkan `apps-script/Code.gs` dalam `vm` sandbox Node dengan
+  perkhidmatan Apps Script dipalsukan (gagal dengan ralat jelas jika disentuh) — untuk ujian
+  logik tulen (`parseAnswers_`, `normalizeQuestionsInput_`, `submissionSummary_`,
+  `safeCell_`, `timingSafeEqual_`, pengurusan sesi, dll.).
+- `tests/helpers/sheet-mock.js` menambah mock `SpreadsheetApp`/`LockService` in-memory
+  (termasuk jam boleh-kawal `__setNow`) supaya aliran penuh `submitAttempt_` — pemarkahan,
+  tetingkap grace 2 minit, identiti dari Roster, mod exam tanpa bocor kunci jawapan, dan
+  penulisan semula tab Attempts/Submissions — boleh diuji tanpa Google Sheets.
+
+```powershell
+npm test         # semua 71 ujian (node --test, Node.js 20+)
+npm run test:watch
+```
+
+- Diperlukan **Node.js** sahaja (tiada pakepanan; menggunakan `node:test` terbina dalam).
+- Jika anda mengubah `Code.gs` (terutamanya kontrak tab: nama, header, susunan lajur),
+  kemas kini mock dalam `tests/helpers/sheet-mock.js` dan fixture dalam `tests/*.test.js`.
+- Mock ini lokal sahaja — ia **tidak** menyentuh Google Sheet produksi anda.
+
 
 ### Deployment GitHub Pages
 
