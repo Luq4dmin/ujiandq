@@ -1,7 +1,7 @@
 const PLACEHOLDER_RE = /\{(maxTime|totalMin|questionCount)\}/g;
 
 export const DEFAULT_ARAHAN = [
-  'Log masuk menggunakan nombor matrik dan kod akses kelas anda.',
+  'Log masuk menggunakan nombor matrik dan kod sesi anda.',
   'Setiap soalan mempunyai had masa {maxTime} saat. Jika masa tamat, soalan itu dikira salah dan ujian bergerak ke soalan seterusnya.',
   'Jumlah masa keseluruhan ialah {totalMin} minit. Jawapan dihantar secara automatik apabila masa tamat.',
   'Markah dikira dan disahkan oleh pelayan. Dalam mod peperiksaan, jawapan dikunci apabila anda meneruskan ke soalan seterusnya. Dalam mod latihan, maklum balas dan penerangan dipaparkan serta-merta.'

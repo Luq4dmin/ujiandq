@@ -5,9 +5,9 @@ Aplikasi kuiz/ujian moden untuk **Ulum Quran** (contoh kod subjek DTP1183 / DTP2
 - **Antara muka:** Vue 3 + Vite + Tailwind CSS (hash router, responsif desktop & mudah alih, tema terang kemas)
 - **Hosting:** GitHub Pages (statik, tanpa pelayan aplikasi berasingan)
 - **Backend:** Google Apps Script Web App + Google Sheets (authoritative grader — markah dikira di pelayan)
-- **Panel admin:** `/#/admin` untuk mengurus **Konfigurasi**, **Soalan**, **Pelajar**, **Tetapan Akses** dan **Keputusan** tanpa menyunting spreadsheet secara manual
+- **Panel admin:** `/#/admin` untuk mengurus **Konfigurasi**, **Sesi**, **Soalan**, **Pelajar**, **Tetapan Akses** dan **Keputusan** tanpa menyunting spreadsheet secara manual
 - **Keputusan pensyarah:** analisis ringkas mengikut sesi, butiran jawapan pelajar, muat turun **PDF** seorang pelajar dan **ZIP** semua pelajar (dijana di pelayar)
-- **Sesi ujian:** arkib sesi semasa & mula sesi baharu tanpa memadam keputusan lama
+- **Sesi ujian berbilang:** beberapa sesi boleh aktif serentak — setiap sesi dengan **soalan, masa & kod akses sendiri** (contoh: kelas berbeza menduduki kertas berbeza); arkib mana-mana sesi tanpa memadam keputusan lama
 
 ---
 
@@ -25,8 +25,8 @@ app/                       Sumber front-end Vue 3 + Vite + Tailwind CSS v4
   src/views/QuizView.vue   Aliran pelajar: log masuk → jawab → hantar → keputusan
   src/views/AdminView.vue  Aliran admin: log masuk → dashboard
   src/components/quiz/     QuizLogin, QuizRunner, QuizResult
-  src/components/admin/    AdminLogin, AdminDashboard, AdminConfigTab, AdminQuestionsTab,
-                           AdminRosterTab, AdminSettingsTab, AdminResultsTab
+  src/components/admin/    AdminLogin, AdminDashboard, AdminConfigTab, AdminSessionsTab,
+                           AdminQuestionsTab, AdminRosterTab, AdminSettingsTab, AdminResultsTab
 apps-script/Code.gs        Backend Apps Script v2.0.0 (satu fail, tampal ke editor Apps Script)
 tests/                     Unit test logik tulen backend (node:test, tanpa dependensi)
   helpers/load-code.js     Memuatkan Code.gs dalam vm sandbox dengan perkhidmatan Apps Script dipalsukan
@@ -121,7 +121,8 @@ node scripts/check-build-drift.mjs
    - memastikan tab `Settings`, `Roster`, `Soalan`, `Attempts`, `Submissions` dan `Sesi` wujud;
    - menambah lajur `Config!arahan` (default arahan tanpa langkah PDF/Drive jika kosong);
    - menambah `Attempts!session_id` (lajur 8), `Submissions!session_id` (lajur 15) dan `Submissions!mode` (lajur 16);
-   - mencipta sesi aktif pertama (`sesi-1`, nama `Sesi 1`), menyimpan `Settings!active_session_id` dan snapshot config/soalan;
+   - mencipta sesi aktif pertama (`sesi-1`, nama `Sesi 1`) dengan kod akses unik, menyimpan `Settings!active_session_id` dan snapshot config/soalan;
+   - menambah lajur `Sesi!access_code` (lajur 16) jika tiada dan memberi kod unik kepada sesi sedia ada;
    - menandakan baris `Attempts`/`Submissions` lama tanpa `session_id` dengan sesi aktif.
 5. **Deploy → New deployment → Web app**
    - *Execute as:* **Me**
@@ -142,15 +143,17 @@ node scripts/check-build-drift.mjs
 | `admin_login` | Admin | `{password}` → `{token, expiresAt}`; ralat `ADMIN_LOGIN` / `ADMIN_NOT_SET` |
 | `admin_logout` | Admin | `{token}` → batalkan sesi |
 | `admin_bootstrap` | Admin | Muat config, settings, roster, `session`, `sessions`, `passwordSet`, `serverTime` |
-| `admin_save_config` | Admin | Simpan config (`kod`, `subjek`, `semester`, `max_time`, `total_min`, `mode`, `arahan`) dengan pengesahan pelayan; `arahan` maksimum 4000 aksara (boleh kosong) |
+| `admin_save_config` | Admin | Simpan config (`kod`, `subjek`, `semester`, `max_time`, `total_min`, `mode`, `arahan`) dengan pengesahan pelayan; `arahan` maksimum 4000 aksara (boleh kosong); `sessionId` pilihan — jika diberi, config disimpan pada **snapshot sesi itu** (mirror ke tab `Config` global hanya untuk sesi utama) |
 | `admin_save_settings` | Admin | Simpan `access_code`, `code_mode`, `require_roster` |
 | `admin_save_roster` | Admin | Simpan keseluruhan roster (normalisasi matrik huruf besar, semak pendua, had 1000 baris) |
 | `admin_change_password` | Admin | `{token, currentPassword, newPassword}` → tukar `ADMIN_PASSWORD`, **putarkan semua sesi**, pulangkan token baharu |
-| `admin_get_questions` | Admin | `{token}` → `{questions, questionCount, activeAttempts, session}` |
-| `admin_save_questions` | Admin | `{token, questions}` → ganti senarai `Soalan` (maks 500 soalan; setiap soalan: teks ≤ 2000, 4 pilihan ≤ 500 setiap satu, jawapan betul 1–4 / `correct` 0–3, keterangan ≤ 2000); ditolak dengan kod `ACTIVE_ATTEMPTS` jika ada percubaan aktif dalam sesi semasa |
+| `admin_create_session` | Admin | `{token, name?, accessCode?}` → cipta sesi baharu yang boleh aktif serta-merta (snapshot config semasa disalin; soalan kosong; nama lalai `Sesi N`); kod akses jana sendiri jika tidak diberi (6 aksara tanpa 0/O/1/I/L), kod diminta mesti unik (`CODE_TAKEN`) dan 4–30 aksara (`CODE_INVALID`) |
+| `admin_save_session` | Admin | `{token, sessionId, name?, accessCode?}` → kemaskini nama dan/atau kod akses sesi; `accessCode` tidak diberikan = kekalkan kod sedia ada, `''` = padam kod; kod mesti unik (`CODE_TAKEN`) |
+| `admin_get_questions` | Admin | `{token, sessionId?}` → `{questions, questionCount, activeAttempts, sessionId, session}`; tanpa `sessionId` guna sesi aktif |
+| `admin_save_questions` | Admin | `{token, sessionId?, questions}` → ganti **snapshot soalan sesi** (maks 500 soalan; setiap soalan: teks ≤ 2000, 4 pilihan ≤ 500 setiap satu, jawapan betul 1–4 / `correct` 0–3, keterangan ≤ 2000); soalan disimpan pada sesi sahaja (tab `Soalan` global tidak disentuh); ditolak dengan `ACTIVE_ATTEMPTS` jika ada percubaan aktif **dalam sesi itu** |
 | `admin_results` | Admin | `{token, sessionId}` → `{sessions, activeSessionId, sessionId, submissions}`; `sessionId` boleh ID sesi, kosong (sesi aktif) atau `all` |
 | `admin_result_detail` | Admin | `{token, row}` → `{submission, details}`; `details` diperkaya daripada snapshot sesi jika rekod lama hanya ada `q/selected/correct` |
-| `admin_archive_session` | Admin | `{token, newName?, force?}` → arkib sesi aktif & mula sesi baharu; tanpa `force:true` ia menolak dengan `ACTIVE_ATTEMPTS` jika masih ada percubaan terbuka; `force:true` menamatkan percubaan aktif tanpa markah (`used=true`, `score=''`), mengekalkan semua `Attempts`/`Submissions`, mengosongkan `Soalan` untuk sesi baharu (mod 1A) |
+| `admin_archive_session` | Admin | `{token, sessionId?, newName?, force?}` → arkib sesi (dengan snapshot config/soalan + kiraan). **Tanpa `sessionId`:** arkib sesi aktif & cipta sesi gantian baharu dengan kod akses unik (mod legacy, `Soalan` global dikosongkan). **Dengan `sessionId`:** arkib **hanya** sesi itu — sesi aktif lain tidak terjejas dan tiada sesi gantian dibuat. Tanpa `force:true` ia menolak dengan `ACTIVE_ATTEMPTS` jika sesi itu ada percubaan terbuka; `force:true` menamatkan percubaan aktif tanpa markah (`used=true`, `score=''`) dan mengekalkan semua `Attempts`/`Submissions` |
 
 Semua tindakan admin (kecuali `admin_login`) memerlukan `token` dalam badan POST. Token tidak sah/tamat tempoh memulangkan `{ok:false, code:'ADMIN_AUTH', ...}` dan UI admin akan kembali ke skrin log masuk. Muatan lama (`submit` tanpa token) masih diterima sebagai `LEGACY_UNVERIFIED` untuk kesinambungan.
 
@@ -166,7 +169,7 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
 | `Soalan` | **Peribadi — jangan terbitkan** | `soalan`, `pilihan_1` … `pilihan_4`, `jawapan` (1–4), `keterangan` |
 | `Settings` | **Peribadi — jangan terbitkan** | `key`, `value`: `access_code`, `code_mode` (`shared`/`per_student`), `require_roster` (`ya`/`tidak`), `active_session_id` |
 | `Roster` | **Peribadi — jangan terbitkan** | `matric`, `name`, `className`, `code`, `active` (`ya`/`tidak`) |
-| `Sesi` | **Peribadi** | `id`, `nama`, `status` (`aktif`/`arkib`), `created_at`, `archived_at`, `kod`, `subjek`, `semester`, `mode`, `max_time`, `total_min`, `arahan`, `questions_json`, `attempt_count`, `submission_count` |
+| `Sesi` | **Peribadi** | `id`, `nama`, `status` (`aktif`/`arkib`), `created_at`, `archived_at`, `kod`, `subjek`, `semester`, `mode`, `max_time`, `total_min`, `arahan`, `questions_json`, `attempt_count`, `submission_count`, `access_code` (kod sesi pelajar masukkan di skrin log masuk; unik merentas sesi) |
 | `Attempts` | **Peribadi** | `token`, `matric`, `start`, `expires`, `orderJson`, `used`, `score`, `session_id` |
 | `Submissions` | **Peribadi** | `submittedAt`, `token`, `matric`, `name`, `className`, `kod`, `subject`, `semester`, `score`, `percentage`, `correct`, `incorrect`, `time`, `detailsJson`, `session_id`, `mode` |
 
@@ -181,8 +184,8 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
 
 ## Aliran ujian
 
-1. **Log masuk** — pelajar memasukkan matrik + kod akses kelas. Konfigurasi subjek, bilangan soalan, jumlah markah, had masa, mod dan **Arahan Ujian** (jika diisi) dipaparkan daripada `public_config`.
-2. **Mula / sambung** — `start` mencipta percubaan baharu atau menyambung percubaan belum tamat untuk matrik yang sama **dalam sesi aktif** (susunan soalan dan token digunakan semula).
+1. **Log masuk** — pelajar memasukkan matrik + **kod sesi** kelasnya (kod sesi mengaitkan pelajar kepada sesi ujian yang betul; kod akses global lama masih diterima dan resolusi ke sesi utama). Konfigurasi subjek, bilangan soalan, jumlah markah, had masa, mod dan **Arahan Ujian** (jika diisi) dipaparkan daripada `public_config`.
+2. **Mula / sambung** — `start` mencipta percubaan baharu atau menyambung percubaan belum tamat untuk matrik yang sama **dalam sesi pilihan** (susunan soalan dan token digunakan semula). Soalan, masa dan mod taken daripada snapshot sesi tersebut, jadi dua kelas boleh menduduki kertas berbeza serentak.
 3. **Menjawab**
    - **Mod latihan (`practice`):** maklum balas segera (betul/salah + penerangan), markah dikemas kini serta-merta, masa tamat setiap soalan mengunci soalan dan membenarkan soalan seterusnya.
    - **Mod peperiksaan (`exam`):** tiada maklum balas segera; jawapan dikunci apabila menekan **Seterusnya**; panel sisi menyediakan navigasi & semakan soalan terkunci; pengesahan sebelum hantar. Kunci jawapan **tidak** dihantar ke pelayar.
@@ -192,7 +195,7 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
 
 ### Model akses & keselamatan
 
-- **Kod akses bersama** (`Settings!access_code`, mod `shared`, lalai) + **senarai putih `Roster`**. Pelajar dalam `Roster` dengan `active` bukan `tidak` sahaja diterima. Nama & kelas diambil daripada `Roster`, bukan pelayar.
+- **Kod akses sesi** (lajur `access_code` dalam tab `Sesi`) dipilih pada skrin log masuk untuk menentukan sesi; kod akses bersama global (`Settings!access_code`, mod `shared`, lalai) masih diterima sebagai resolusi ke sesi utama + **senarai putih `Roster`**. Pelajar dalam `Roster` dengan `active` bukan `tidak` sahaja diterima. Nama & kelas diambil daripada `Roster`, bukan pelayar.
 - Mod `per_student` turut disokong: setiap pelajar mempunyai `code` sendiri dalam `Roster` (gunakan tab Tetapan Akses di panel admin untuk bertukar).
 - `require_roster = tidak` membenarkan pendaftaran sendiri (tidak disyorkan untuk peperiksaan; UI admin memberi amaran).
 - Setiap matrik hanya boleh mencuba **sekali dalam setiap sesi**; percubaan yang belum dihantar boleh disambung sehingga tamat masa. Mengarkibkan sesi & memulakan sesi baharu membolehkan pelajar mencuba semula dalam sesi baharu.
@@ -212,34 +215,42 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
    - **Maklumat Subjek:** kod subjek, nama subjek, semester.
    - **Masa & Mod Ujian:** had masa setiap soalan (10–3600 saat), jumlah masa keseluruhan (1–600 minit), mod (`Latihan`/`Peperiksaan`).
    - **Arahan Ujian:** teks bebas (satu baris satu arahan, maks 4000 aksara) dengan butang sisip placeholder (`{maxTime}`, `{totalMin}`, `{questionCount}`) dan pratonton langsung. Kosongkan untuk menyembunyikan bahagian arahan pada skrin log masuk.
-   - **Sesi Ujian:** paparan sesi aktif (nama, bilangan soalan/pelajar/percubaan/keputusan), amaran percubaan aktif, butang **Urus Soalan**, dan **Arkib Sesi & Mula Sesi Baharu**.
+   - **Sesi Ujian:** paparan sesi aktif (nama, bilangan soalan/pelajar/percubaan/keputusan), amaran percubaan aktif, butang **Urus Soalan**, dan **Arkib Sesi & Mula Sesi Baharu**. Untuk pengurusan penuh (cipta, kod akses, arkib mana-mana sesi) gunakan tab **Sesi**.
    - Pautan Google Drive / Sheet telah dibuang daripada UI dan konfigurasi.
-5. **Soalan**
+5. **Sesi** — pengurusan sesi ujian berbilang (setiap sesi = kertas Fully mandiri: soalan, masa & kod akses sendiri)
+   - **Senarai sesi** dengan lencana status (`Utama` untuk sesi aktif utama `Settings.active_session_id`, `Aktif`, `Arkib`), kiraan soalan/percubaan/keputusan dan tarikh.
+   - **Cipta sesi baharu:** nama (pilihan, lalai `Sesi N`), kod akses dengan penjana rawak & butang **salin**; sesi baharu boleh aktif serta-merta bersesama sesi lain.
+   - **Kod akses sesi:** ditapis (mask) secara lalai dengan togol papar/sorok; pelajar memasukkan kod sesi di skrin log masuk untuk menyertai sesi itu (kod akses global lama masih resolusi ke sesi utama).
+   - **Sunting sesi:** tukar nama dan/atau set/kosongkan kod akses; kod mesti unik merentas semua sesi.
+   - **Arkib sesi:** arkib mana-mana sesi aktif — sesi lain tidak terjejas (tiada sesi gantian). Jika sesi itu ada percubaan terbuka, pengesahan dua langkah diperlukan (`force:true`) yang menamatkan percubaan tanpa markah.
+   - Tab ini juga menyegarkan semula bootstrap dashboard (dengan pengesahan jika ada perubahan belum disimpan di tab lain).
+6. **Soalan**
+   - **Pemilih sesi** pada bar alat: sunting soalan mana-mana sesi aktif (setiap sesi menyimpan snapshot soalan sendiri); amaran jika ada perubahan belum disimpan semasa tukar sesi; jika sesi dipilih diarkibkan, editor jatuh kembali ke sesi utama.
    - Tambah, sunting, susun semula (naik/turun) dan padam soalan; setiap soalan mempunyai 4 pilihan jawapan, satu jawapan betul dan keterangan pilihan (Arab RTL dipaparkan dengan baik).
    - **Import pukal** TSV (tampal terus dari Excel/Google Sheets), CSV atau titik koma dengan pratonton, pengesahan baris dan pilihan **Ganti senarai sedia ada**:
      - Susunan tanpa pengepala: `soalan, pilihan_1, pilihan_2, pilihan_3, pilihan_4, jawapan, keterangan`.
      - Pengepala yang dikenali (boleh susun semula): `soalan`/`question`, `pilihan_1..4`/`pilihan 1..4`, `jawapan`/`jawab`/`correct` (1–4), `keterangan`/`penjelasan`/`explanation` (pilihan).
      - Baris tidak sah dilaporkan dengan nombor baris dan diabaikan; had 500 soalan.
-   - Perubahan belum disimpan ditanda; butang **Simpan Soalan** & **Set Semula** melekat. Jika masih ada percubaan aktif dalam sesi semasa, editor **dikunci** dan pelayan turut menolak simpanan dengan `ACTIVE_ATTEMPTS`.
-6. **Pelajar** — cari/tapis pelajar, tambah baris, edit inline (matrik, nama, kelas, kod, status aktif), padam baris, atau **Import** pukal:
+   - Perubahan belum disimpan ditanda; butang **Simpan Soalan** & **Set Semula** melekat. Jika masih ada percubaan aktif **dalam sesi yang dipilih**, editor **dikunci** dan pelayan turut menolak simpanan dengan `ACTIVE_ATTEMPTS`.
+7. **Pelajar** — cari/tapis pelajar, tambah baris, edit inline (matrik, nama, kelas, kod, status aktif), padam baris, atau **Import** pukal:
    - Tampal TSV (terus dari Google Sheets/Excel), CSV atau teks dipisahkan titik koma.
    - Pengepala yang dikenali: `matrik`/`matric`, `nama`/`name`, `kelas`/`class`/`classname`, `kod`/`code`, `aktif`/`active` (`ya`/`tidak`, `1`/`0`, `true`/`false`).
    - Tanpa pengepala: susunan `matrik, nama, kelas, kod, aktif`.
    - Pratonton menunjukkan bilangan sedia ditambah, pendua yang wujud, baris tidak sah dan baris yang akan dilangkau. Had 1000 pelajar.
-7. **Tetapan Akses** — tukar `access_code` (jana kod rawak 8 aksara / salin), mod kod (`shared`/`per_student`), dan togol `require_roster`. Tukar kata laluan admin di bahagian bawah (kata laluan baharu ≥ 8 aksara; semua sesi lain dibatalkan serta-merta).
-8. **Keputusan**
+8. **Tetapan Akses** — tukar `access_code` (jana kod rawak 8 aksara / salin), mod kod (`shared`/`per_student`), dan togol `require_roster`. Tukar kata laluan admin di bahagian bawah (kata laluan baharu ≥ 8 aksara; semua sesi lain dibatalkan serta-merta).
+9. **Keputusan**
    - Pilih sesi: sesi aktif, mana-mana sesi arkib, atau **Semua Sesi**.
    - Statistik ringkas sahaja: **Responden**, **Purata markah /20 & peratus**, **Markah tertinggi**, **Markah terendah**.
    - Cari (nama/matrik/kelas), tapis kelas, dan susun (terbaharu, markah tertinggi/terendah, nama).
    - **Butiran** pelajar: ringkasan markah + semakan setiap soalan (teks soalan, pilihan, jawapan dipilih/betul, penerangan). Rekod lama tanpa teks soalan diperkaya daripada snapshot sesi; jika tiada butiran, nota “Rekod lama tidak disahkan” dipaparkan.
    - **PDF** setiap baris: `Skrip_Jawapan_<Matrik>_<Nama>.pdf` (templat pensyarah UjianDQ: kepala, nama/matrik/kelas, sesi/subjek, markah, soalan & pilihan Arab RTL, jawapan dipilih/betul, penerangan).
    - **Muat Turun Semua (ZIP)**: menjana PDF secara berurutan untuk baris yang sedang dipaparkan (mengikut tapisan/susunan) dengan kemajuan “Menjana X/Y…”, dimuat turun sebagai `Skrip_Jawapan_<Sesi>_<Tarikh>.zip` dengan entri `<No>_<Matrik>_<Nama>.pdf`. Kegagalan satu baris dilaporkan tanpa menggagalkan keseluruhan ZIP. ZIP dijana di pelayar menggunakan `fflate`.
-9. Perubahan yang belum disimpan (Konfigurasi/Pelajar/Tetapan/Soalan) ditanda, butang **Simpan** & **Set Semula** melekat di bawah, dan pelayar meminta pengesahan sebelum meninggalkan halaman/muat semula. Perubahan soalan yang belum disimpan dikekalkan apabila bertukar tab dalam sesi yang sama.
-10. **Log Keluar** / **Muat** membatalkan sesi di pelayan (bagi log keluar) dan mengosongkan token pelayar.
+10. Perubahan yang belum disimpan (Konfigurasi/Pelajar/Tetapan/Soalan) ditanda, butang **Simpan** & **Set Semula** melekat di bawah, dan pelayar meminta pengesahan sebelum meninggalkan halaman/muat semula. Perubahan soalan yang belum disimpan dikekalkan apabila bertukar tab dalam sesi yang sama.
+11. **Log Keluar** / **Muat** membatalkan sesi di pelayan (bagi log keluar) dan mengosongkan token pelayar.
 
 ### Arkib Sesi & Mula Sesi Baharu
 
-- Boleh dilakukan dari kad **Sesi Ujian** dalam tab **Konfigurasi**.
+- Boleh dilakukan dari kad **Sesi Ujian** dalam tab **Konfigurasi** (mod legacy: arkib sesi aktif **dan** cipta sesi gantian baharu secara automatik), atau dari tab **Sesi** (arkib mana-mana sesi sahaja — sesi aktif lain tidak terjejas dan tiada sesi gantian dibuat).
 - **Kesan:** sesi aktif ditanda `arkib` dengan snapshot config/soalan dan kiraan; sesi baharu `aktif` dicipta (nama boleh ditentukan, lalai `Sesi N`); **`Soalan` dikosongkan** supaya set soalan baharu boleh dimasukkan/diimport; `Config` (termasuk arahan), `Tetapan Akses` dan `Pelajar` dikekalkan; semua `Attempts`/`Submissions` lama **tidak dipadam** dan kekal boleh dilihat dalam **Keputusan**.
 - Jika masih ada percubaan aktif dalam sesi semasa:
   1. Permintaan pertama tanpa `force` ditolak (`ACTIVE_ATTEMPTS`) dan modal memaparkan amaran bilangan percubaan aktif.

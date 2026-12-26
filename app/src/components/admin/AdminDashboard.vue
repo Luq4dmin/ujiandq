@@ -10,13 +10,15 @@ import {
   Lock,
   ListChecks,
   ChartColumnBig,
-  Layers
+  Layers,
+  CalendarDays
 } from '@lucide/vue';
 import AppLogo from '../AppLogo.vue';
 import AdminConfigTab from './AdminConfigTab.vue';
 import AdminSettingsTab from './AdminSettingsTab.vue';
 import AdminRosterTab from './AdminRosterTab.vue';
 import AdminQuestionsTab from './AdminQuestionsTab.vue';
+import AdminSessionsTab from './AdminSessionsTab.vue';
 import AdminResultsTab from './AdminResultsTab.vue';
 import { api } from '../../lib/api';
 import {
@@ -138,6 +140,11 @@ const rosterDirty = computed(() => rosterSignature(roster.value) !== rosterBasel
 /* ------------------------------ Session state ----------------------------- */
 const session = ref(props.bootstrap.session || {});
 const sessions = ref(Array.isArray(props.bootstrap.sessions) ? props.bootstrap.sessions.slice() : []);
+const primarySession = ref(
+  props.bootstrap.primarySession && typeof props.bootstrap.primarySession === 'object'
+    ? { ...props.bootstrap.primarySession }
+    : {}
+);
 
 function setSessionState(source) {
   if (source && typeof source === 'object') {
@@ -189,6 +196,13 @@ const tabs = computed(() => [
     icon: SlidersHorizontal,
     dirty: configDirty.value,
     hint: 'Subjek, masa, arahan & sesi'
+  },
+  {
+    key: 'sessions',
+    label: 'Sesi',
+    icon: CalendarDays,
+    dirty: false,
+    hint: 'Buat, namakan & arkibkan sesi ujian'
   },
   {
     key: 'questions',
@@ -388,8 +402,27 @@ async function refreshBootstrapData() {
   setRosterFromApi(data.roster || []);
   setSessionState(data.session || {});
   sessions.value = Array.isArray(data.sessions) ? data.sessions.slice() : sessions.value;
+  if (data.primarySession && typeof data.primarySession === 'object') {
+    primarySession.value = { ...data.primarySession };
+  }
   if (questionsTabRef.value) await questionsTabRef.value.reload();
   questionsDirty.value = false;
+}
+
+// Session created / renamed / archived in the Sesi tab. Sessions carry their
+// own config, so refresh the bootstrap quietly (no toast — the Sesi tab toasts).
+async function onSessionsChanged() {
+  if (
+    anyDirty.value &&
+    !window.confirm('Terdapat perubahan yang belum disimpan. Menyegarkan data sesi akan membuangnya. Teruskan?')
+  ) {
+    return;
+  }
+  try {
+    await refreshBootstrapData();
+  } catch (error) {
+    handleApiError(error, 'Gagal menyegarkan data sesi.');
+  }
 }
 
 async function onArchived(response) {
@@ -689,11 +722,23 @@ onBeforeUnmount(() => {
         @switch-tab="activateTab"
       />
 
+      <AdminSessionsTab
+        v-if="activeTab === 'sessions'"
+        :token="token"
+        :sessions="sessions"
+        :session="session"
+        :primary-session="primarySession"
+        @changed="onSessionsChanged"
+        @auth-error="handleAuthError"
+      />
+
       <AdminQuestionsTab
         v-if="questionsMounted"
         v-show="activeTab === 'questions'"
         ref="questionsTabRef"
         :token="token"
+        :sessions="sessions"
+        :active-session-id="activeSessionId"
         @dirty-change="onQuestionsDirty"
         @session-info="onQuestionsSession"
         @auth-error="handleAuthError"

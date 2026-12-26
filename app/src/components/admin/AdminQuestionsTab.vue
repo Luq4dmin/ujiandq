@@ -40,7 +40,9 @@ import {
 import { toastError, toastInfo, toastSuccess } from '../../lib/toast';
 
 const props = defineProps({
-  token: { type: String, required: true }
+  token: { type: String, required: true },
+  sessions: { type: Array, default: () => [] },
+  activeSessionId: { type: String, default: '' }
 });
 const emit = defineEmits(['dirty-change', 'auth-error', 'session-info']);
 
@@ -56,6 +58,42 @@ const saving = ref(false);
 const activeAttempts = ref(0);
 const session = ref({});
 const showErrors = ref(false);
+
+/* Session picker — questions are edited per session (each is its own paper). */
+const selectedSessionId = ref(String(props.activeSessionId || ''));
+const sessionOptions = computed(() =>
+  (Array.isArray(props.sessions) ? props.sessions : []).filter(
+    (item) => item && item.id && String(item.statusRaw || 'aktif') !== 'arkib'
+  )
+);
+const sessionPickerDisabled = computed(() => sessionOptions.value.length <= 1 || readOnly.value);
+
+// Keep the selection valid: follow the active session initially, and switch
+// away only when the current pick disappears (e.g. it was archived elsewhere).
+watch([() => props.activeSessionId, sessionOptions], () => {
+  const opts = sessionOptions.value;
+  const current = selectedSessionId.value;
+  if (current && opts.some((item) => item.id === current)) return;
+  const activeId = String(props.activeSessionId || '');
+  const next = opts.some((item) => item.id === activeId)
+    ? activeId
+    : String((opts[0] && opts[0].id) || '');
+  if (next !== current) {
+    selectedSessionId.value = next;
+    loadQuestions();
+  }
+});
+
+function onSessionSelect(event) {
+  const next = String(event.target.value || '');
+  if (next === selectedSessionId.value) return;
+  if (dirty.value && !window.confirm('Terdapat perubahan soalan yang belum disimpan. Menukar sesi akan membuang perubahan tersebut. Teruskan?')) {
+    event.target.value = selectedSessionId.value;
+    return;
+  }
+  selectedSessionId.value = next;
+  loadQuestions();
+}
 
 const locked = computed(() => Number(activeAttempts.value || 0) > 0);
 const readOnly = computed(() => locked.value || saving.value);
@@ -177,7 +215,7 @@ async function loadQuestions({ silent = false } = {}) {
     loadError.value = '';
   }
   try {
-    const response = await api.adminGetQuestions(props.token);
+    const response = await api.adminGetQuestions(props.token, selectedSessionId.value);
     applyQuestionsFromServer(response.questions || [], {
       activeAttempts: response.activeAttempts,
       session: response.session
@@ -196,7 +234,7 @@ async function loadQuestions({ silent = false } = {}) {
 
 async function refreshStatus() {
   try {
-    const response = await api.adminGetQuestions(props.token);
+    const response = await api.adminGetQuestions(props.token, selectedSessionId.value);
     activeAttempts.value = Number(response.activeAttempts) || 0;
     if (response.session) applySession(response.session);
   } catch {
@@ -319,7 +357,7 @@ async function saveQuestions() {
   saving.value = true;
   try {
     const payload = rows.value.map(questionToApi);
-    const response = await api.adminSaveQuestions(props.token, payload);
+    const response = await api.adminSaveQuestions(props.token, payload, selectedSessionId.value);
     const serverList = response.questions || [];
     rows.value = questionsFromApi(serverList);
     savedRows.value = questionsFromApi(serverList);
@@ -438,6 +476,25 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <label class="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">
+            <Layers class="h-3.5 w-3.5 text-emerald-600" />
+            <span class="sr-only">Pilih sesi untuk disunting</span>
+            <select
+              class="max-w-[220px] bg-transparent text-sm font-bold text-slate-800 outline-none"
+              :value="selectedSessionId"
+              :disabled="sessionPickerDisabled"
+              @change="onSessionSelect"
+            >
+              <option v-if="!selectedSessionId" value="">Sesi aktif (lalai)</option>
+              <option
+                v-for="item in sessionOptions"
+                :key="item.id"
+                :value="item.id"
+              >
+                {{ item.name || item.id }}{{ item.status === 'Utama' ? ' (Utama)' : '' }}
+              </option>
+            </select>
+          </label>
           <span class="inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800 ring-1 ring-emerald-100">
             <ListChecks class="h-4 w-4" />
             {{ rows.length }} Soalan

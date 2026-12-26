@@ -79,16 +79,34 @@ export const api = {
   adminLogin: (password) => post('admin_login', { password }, { timeout: 60000 }),
   adminLogout: (token) => post('admin_logout', { token }),
   adminBootstrap: (token) => post('admin_bootstrap', { token }),
-  adminSaveConfig: (token, config) => post('admin_save_config', { token, config }),
+  adminSaveConfig: (token, config, sessionId = '') =>
+    post('admin_save_config', sessionId ? { token, config, sessionId } : { token, config }),
   adminSaveSettings: (token, settings) => post('admin_save_settings', { token, settings }),
   adminSaveRoster: (token, roster) => post('admin_save_roster', { token, roster }),
   adminChangePassword: (token, currentPassword, newPassword) =>
     post('admin_change_password', { token, currentPassword, newPassword }),
 
-  adminGetQuestions: (token) => post('admin_get_questions', { token }),
-  adminSaveQuestions: (token, questions) => post('admin_save_questions', { token, questions }, { timeout: 60000 }),
+  adminGetQuestions: (token, sessionId = '') =>
+    post('admin_get_questions', sessionId ? { token, sessionId } : { token }),
+  adminSaveQuestions: (token, questions, sessionId = '') =>
+    post(
+      'admin_save_questions',
+      sessionId ? { token, questions, sessionId } : { token, questions },
+      { timeout: 60000 }
+    ),
   adminResults: (token, sessionId) => post('admin_results', { token, sessionId }),
   adminResultDetail: (token, row) => post('admin_result_detail', { token, row }),
-  adminArchiveSession: (token, { newName = '', force = false } = {}) =>
-    post('admin_archive_session', { token, newName, force }, { timeout: 60000 })
+  adminArchiveSession: (token, { newName = '', force = false, sessionId = '' } = {}) =>
+    post('admin_archive_session', { token, newName, force, sessionId }, { timeout: 60000 }),
+
+  // Multi-session management (each session = an independent exam paper).
+  adminCreateSession: (token, { name = '', accessCode = '' } = {}) =>
+    post('admin_create_session', { token, name, accessCode }, { timeout: 60000 }),
+  // name: '' keeps the current name; accessCode: undefined leaves the code
+  // untouched, '' clears it, otherwise a new unique code is set.
+  adminSaveSession: (token, { sessionId, name = '', accessCode } = {}) => {
+    const payload = { token, sessionId, name };
+    if (accessCode !== undefined) payload.accessCode = accessCode;
+    return post('admin_save_session', payload, { timeout: 60000 });
+  }
 };

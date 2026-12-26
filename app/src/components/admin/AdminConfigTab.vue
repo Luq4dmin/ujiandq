@@ -345,7 +345,7 @@ function onSave() {
                 maxlength="4000"
                 rows="7"
                 spellcheck="false"
-                placeholder="Contoh:&#10;Log masuk menggunakan nombor matrik dan kod akses kelas anda.&#10;Setiap soalan mempunyai had masa {maxTime} saat."
+                placeholder="Contoh:&#10;Log masuk menggunakan nombor matrik dan kod sesi anda.&#10;Setiap soalan mempunyai had masa {maxTime} saat."
                 :disabled="saving"
               ></textarea>
 

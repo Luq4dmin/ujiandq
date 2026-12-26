@@ -61,7 +61,7 @@ function submit() {
   const studentMatric = matric.value.trim().toUpperCase();
   const accessCode = code.value.trim();
   if (!studentMatric && !accessCode) {
-    localError.value = 'Sila masukkan nombor matrik dan kod akses.';
+    localError.value = 'Sila masukkan nombor matrik dan kod sesi.';
     return;
   }
   if (!studentMatric) {
@@ -69,7 +69,7 @@ function submit() {
     return;
   }
   if (!accessCode) {
-    localError.value = 'Sila masukkan kod akses kelas.';
+    localError.value = 'Sila masukkan kod sesi.';
     return;
   }
   emit('submit', { matric: studentMatric, code: accessCode });
@@ -192,7 +192,7 @@ function submit() {
               </div>
 
               <div>
-                <label for="login-code" class="label">Kod Akses Kelas</label>
+                <label for="login-code" class="label">Kod Sesi</label>
                 <div class="relative">
                   <KeyRound class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
@@ -203,7 +203,7 @@ function submit() {
                     autocomplete="off"
                     autocapitalize="none"
                     spellcheck="false"
-                    placeholder="Masukkan kod akses"
+                    placeholder="Contoh: ULQ-OKT26-A1"
                     :disabled="loading"
                   />
                   <button
