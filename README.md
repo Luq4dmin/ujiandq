@@ -97,6 +97,12 @@ git push
 
 GitHub Pages menghidangkan `index.html` + `assets/` dari branch yang dikonfigurasi (tiada perubahan tetapan diperlukan). Aplikasi menggunakan **hash router**, jadi `/#/admin` berfungsi terus tanpa konfigurasi 404 SPA.
 
+**Build-drift check** — kerana bundle dibina terus ke root repo, bundle yang committed mesti sepadan dengan `app/`. Workflow GitHub Actions `Build drift check` (pada push/PR ke `main`/`dev`) membina semula dan gagal jika ada perbezaan. Untuk check tempatan:
+
+```powershell
+node scripts/check-build-drift.mjs
+```
+
 ---
 
 ## Backend Apps Script v2.0.0

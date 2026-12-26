@@ -1,0 +1,27 @@
+name: Build drift check
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  build-drift:
+    name: Committed Pages bundle matches app/ build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pin the toolchain so bundle hashes match local `bun run build` output.
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.x'
+
+      - name: Install dependencies (frozen lockfile)
+        working-directory: app
+        run: bun install --frozen-lockfile
+
+      - name: Rebuild and compare against committed bundle
+        run: node scripts/check-build-drift.mjs
