@@ -52,6 +52,7 @@ const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const loading = ref(true);
 const loadError = ref('');
 const loaded = ref(false);
+const loadedSessionId = ref('');
 const rows = ref([]);
 const savedRows = ref([]);
 const baseline = ref('[]');
@@ -69,8 +70,14 @@ watch(selectedSessionId, (next, prev) => {
 });
 
 const locked = computed(() => Number(activeAttempts.value || 0) > 0);
-const readOnly = computed(() => locked.value || saving.value);
-const dirty = computed(() => loaded.value && questionsSignature(rows.value) !== baseline.value);
+
+const loadedSelected = computed(
+  () => loaded.value && String(loadedSessionId.value) === selectedSessionId.value
+);
+const readOnly = computed(
+  () => locked.value || saving.value || loading.value || !loadedSelected.value
+);
+const dirty = computed(() => loadedSelected.value && questionsSignature(rows.value) !== baseline.value);
 const atLimit = computed(() => rows.value.length >= MAX_QUESTIONS);
 
 /** Expanded card keys — collapsed by default for easier scanning. */
@@ -121,12 +128,13 @@ function applySession(next) {
   emit('session-info', next);
 }
 
-function applyQuestionsFromServer(list, meta) {
+function applyQuestionsFromServer(list, meta, sessionId) {
   const serverList = Array.isArray(list) ? list : [];
   rows.value = questionsFromApi(serverList);
   savedRows.value = questionsFromApi(serverList);
   baseline.value = questionsSignature(rows.value);
   loaded.value = true;
+  loadedSessionId.value = String(sessionId || '');
   showErrors.value = false;
   expanded.value = {};
   dragFromIndex.value = -1;
@@ -182,32 +190,63 @@ function filledOptionCount(row) {
   return options.filter((opt) => String(opt || '').trim()).length;
 }
 
+let loadSeq = 0;
+
+function clearForSessionSwitch() {
+  loaded.value = false;
+  loadedSessionId.value = '';
+  rows.value = [];
+  savedRows.value = [];
+  baseline.value = '[]';
+  activeAttempts.value = 0;
+  session.value = {};
+  showErrors.value = false;
+  expanded.value = {};
+  dragFromIndex.value = -1;
+  dragOverIndex.value = -1;
+  showImport.value = false;
+  emit('dirty-change', false);
+}
+
 async function loadQuestions({ silent = false } = {}) {
-  if (!silent) {
+  const targetId = String(selectedSessionId.value || '');
+  const seq = ++loadSeq;
+  const switching = String(loadedSessionId.value || '') !== targetId;
+  if (switching) clearForSessionSwitch();
+  if (!silent || switching) {
     loading.value = true;
     loadError.value = '';
   }
   try {
-    const response = await api.adminGetQuestions(props.token, selectedSessionId.value);
-    applyQuestionsFromServer(response.questions || [], {
-      activeAttempts: response.activeAttempts,
-      session: response.session
-    });
+    const response = await api.adminGetQuestions(props.token, targetId);
+    if (seq !== loadSeq || targetId !== String(selectedSessionId.value || '')) return;
+    applyQuestionsFromServer(
+      response.questions || [],
+      {
+        activeAttempts: response.activeAttempts,
+        session: response.session
+      },
+      targetId
+    );
     loadError.value = '';
   } catch (error) {
+    if (seq !== loadSeq || targetId !== String(selectedSessionId.value || '')) return;
     if (isAuthError(error)) {
       emit('auth-error', error);
       return;
     }
-    if (!silent) loadError.value = (error && error.message) || 'Gagal memuatkan soalan.';
+    if (!silent || switching) loadError.value = (error && error.message) || 'Gagal memuatkan soalan.';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function refreshStatus() {
+  const targetId = String(selectedSessionId.value || '');
+  const seq = loadSeq;
   try {
-    const response = await api.adminGetQuestions(props.token, selectedSessionId.value);
+    const response = await api.adminGetQuestions(props.token, targetId);
+    if (seq !== loadSeq || targetId !== String(selectedSessionId.value || '')) return;
     activeAttempts.value = Number(response.activeAttempts) || 0;
     if (response.session) applySession(response.session);
   } catch {
@@ -312,7 +351,7 @@ function resetQuestions() {
 }
 
 async function saveQuestions() {
-  if (saving.value || !dirty.value) return;
+  if (saving.value || loading.value || !dirty.value || !loadedSelected.value) return;
   if (locked.value) {
     toastError('Soalan tidak boleh diubah semasa masih ada percubaan aktif.', 4600);
     return;
@@ -327,14 +366,22 @@ async function saveQuestions() {
     );
     return;
   }
+  const targetId = String(selectedSessionId.value || '');
+  const saveSeq = loadSeq;
   saving.value = true;
   try {
     const payload = rows.value.map(questionToApi);
-    const response = await api.adminSaveQuestions(props.token, payload, selectedSessionId.value);
+    const response = await api.adminSaveQuestions(props.token, payload, targetId);
+    if (saveSeq !== loadSeq || targetId !== String(selectedSessionId.value || '')) {
+      // The admin switched sessions while the save was in flight; do not paint
+      // the old session's questions over the new one.
+      return;
+    }
     const serverList = response.questions || [];
     rows.value = questionsFromApi(serverList);
     savedRows.value = questionsFromApi(serverList);
     baseline.value = questionsSignature(rows.value);
+    loadedSessionId.value = targetId;
     expanded.value = {};
     showErrors.value = false;
     activeAttempts.value =
@@ -346,13 +393,14 @@ async function saveQuestions() {
     } else {
       applySession({ ...session.value, questionCount: rows.value.length });
     }
+    emit('dirty-change', false);
     toastSuccess(`${rows.value.length} soalan berjaya disimpan.`);
   } catch (error) {
     if (isAuthError(error)) {
       emit('auth-error', error);
       return;
     }
-    if (error && error.code === 'ACTIVE_ATTEMPTS') {
+    if (error && error.code === 'ACTIVE_ATTEMPTS' && targetId === String(selectedSessionId.value || '')) {
       await refreshStatus();
       toastError(
         (error && error.message) || 'Soalan tidak boleh diubah semasa masih ada percubaan aktif.',
@@ -812,14 +860,21 @@ onBeforeUnmount(() => {
           class="h-2 w-2 rounded-full"
           :class="locked ? 'bg-amber-500' : dirty ? (errorCount ? 'bg-rose-500' : 'bg-amber-500') : 'bg-emerald-500'"
         ></span>
-        <template v-if="locked">Soalan dikunci — percubaan aktif</template>
+        <template v-if="loading && !loaded">Memuatkan soalan...</template>
+        <template v-else-if="locked">Soalan dikunci - percubaan aktif</template>
         <template v-else-if="saving">Menyimpan soalan...</template>
         <template v-else-if="dirty && errorCount">{{ errorCount }} soalan perlu dilengkapkan</template>
         <template v-else-if="dirty">Perubahan soalan belum disimpan</template>
+        <template v-else-if="!loaded">Soalan belum dimuatkan</template>
         <template v-else>Semua soalan telah disimpan</template>
       </p>
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="btn-secondary" :disabled="!dirty || saving || locked" @click="resetQuestions">
+        <button
+          type="button"
+          class="btn-secondary"
+          :disabled="!dirty || saving || readOnly"
+          @click="resetQuestions"
+        >
           <RotateCcw class="h-4 w-4" />
           Set Semula
         </button>
@@ -827,7 +882,7 @@ onBeforeUnmount(() => {
           type="button"
           class="btn-primary"
           data-testid="save-questions"
-          :disabled="!dirty || saving || locked"
+          :disabled="!dirty || saving || readOnly"
           @click="saveQuestions"
         >
           <template v-if="saving">

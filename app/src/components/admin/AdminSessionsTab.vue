@@ -22,11 +22,34 @@ const props = defineProps({
   token: { type: String, required: true },
   sessions: { type: Array, default: () => [] },
   session: { type: Object, default: () => ({}) },
-  primarySession: { type: Object, default: () => ({}) }
+  primarySession: { type: Object, default: () => ({}) },
+  dirty: { type: Boolean, default: false }
 });
 const emit = defineEmits(['changed', 'auth-error']);
 
 const busy = ref(false);
+const dirtyAcknowledged = ref(false);
+
+function confirmDiscardDirty() {
+  if (!props.dirty || dirtyAcknowledged.value) return true;
+  if (
+    !window.confirm(
+      'Terdapat perubahan yang belum disimpan dalam tab lain. Meneruskan tindakan sesi ini akan membuang perubahan tersebut. Teruskan?'
+    )
+  ) {
+    return false;
+  }
+  dirtyAcknowledged.value = true;
+  return true;
+}
+
+function isPrimarySession(item) {
+  if (!item || !item.id) return false;
+  if (props.primarySession && props.primarySession.id) {
+    return String(item.id) === String(props.primarySession.id);
+  }
+  return item.status === 'Utama';
+}
 
 const sessionList = computed(() => {
   const list = (Array.isArray(props.sessions) ? props.sessions : []).filter((item) => item && item.id);
@@ -34,7 +57,15 @@ const sessionList = computed(() => {
   // active session from bootstrap always appears even before a refresh.
   const active = props.session && props.session.id ? props.session : null;
   if (active && !list.some((item) => item.id === active.id)) {
-    return [{ ...active, statusRaw: 'aktif', status: 'Aktif', questionCount: active.questionCount ?? 0 }, ...list];
+    return [
+      {
+        ...active,
+        statusRaw: 'aktif',
+        status: isPrimarySession(active) ? 'Utama' : 'Aktif',
+        questionCount: active.questionCount ?? 0
+      },
+      ...list
+    ];
   }
   return list;
 });
@@ -47,6 +78,29 @@ function statusBadgeClass(status) {
 
 function isArchived(item) {
   return String(item.statusRaw || item.status || 'aktif') === 'arkib' || item.status === 'Arkib';
+}
+
+function otherActiveCount(item) {
+  return sessionList.value.filter((other) => other.id !== item.id && !isArchived(other)).length;
+}
+
+function archiveImpactText(item) {
+  if (!item) return '';
+  if (!isPrimarySession(item)) {
+    return 'Sesi ini akan ditanda arkib. Sesi utama dan sesi aktif lain tidak terjejas; tiada sesi baharu dicipta. Sesi arkib tidak boleh menerima percubaan baharu.';
+  }
+  if (otherActiveCount(item) > 0) {
+    return 'Sesi utama akan ditanda arkib dan peranan utama dipindahkan kepada sesi aktif lain. Sesi arkib tidak boleh menerima percubaan baharu.';
+  }
+  return 'Memandangkan ini satu-satunya sesi aktif, sesi pengganti baharu akan dicipta secara automatik dengan set soalan kosong. Sesi arkib tidak boleh menerima percubaan baharu.';
+}
+
+function onCodeClick(item) {
+  if (item.accessCode) {
+    toggleCode(item.id);
+    return;
+  }
+  if (!isArchived(item)) openEdit(item);
 }
 
 /* ------------------------------- Copy code -------------------------------- */
@@ -97,6 +151,7 @@ const createError = ref('');
 
 function openCreate() {
   if (busy.value) return;
+  dirtyAcknowledged.value = false;
   createForm.name = '';
   createForm.accessCode = suggestCode();
   createError.value = '';
@@ -110,6 +165,7 @@ function closeCreate() {
 
 async function submitCreate() {
   if (busy.value) return;
+  if (!confirmDiscardDirty()) return;
   busy.value = true;
   createError.value = '';
   try {
@@ -141,7 +197,8 @@ const editForm = reactive({ name: '', accessCode: '' });
 const editError = ref('');
 
 function openEdit(item) {
-  if (busy.value) return;
+  if (busy.value || isArchived(item)) return;
+  dirtyAcknowledged.value = false;
   editTarget.value = item;
   editForm.name = String(item.name || '');
   editForm.accessCode = String(item.accessCode || '');
@@ -157,6 +214,7 @@ function closeEdit() {
 
 async function submitEdit() {
   if (busy.value || !editTarget.value) return;
+  if (!confirmDiscardDirty()) return;
   busy.value = true;
   editError.value = '';
   try {
@@ -195,6 +253,7 @@ const archiveBusyStep = ref('');
 
 function openArchive(item) {
   if (busy.value) return;
+  dirtyAcknowledged.value = false;
   archiveTarget.value = item;
   archiveForce.value = false;
   archiveError.value = '';
@@ -209,25 +268,42 @@ function closeArchive() {
 
 async function submitArchive(force) {
   if (busy.value || !archiveTarget.value) return;
+  if (!confirmDiscardDirty()) return;
   busy.value = true;
   archiveError.value = '';
   archiveForce.value = !!force;
   archiveBusyStep.value = 'archive';
   try {
     const archivedName = archiveTarget.value.name || archiveTarget.value.id;
+    const wasPrimary = isPrimarySession(archiveTarget.value);
     const response = await api.adminArchiveSession(props.token, {
       sessionId: archiveTarget.value.id,
       force: !!force
     });
     showArchive.value = false;
     archiveTarget.value = null;
+    const archivedLabel = response.archived?.name || archivedName;
+    const replacement = response.replacementSession || null;
+    const promoted =
+      wasPrimary &&
+      !replacement &&
+      response.activeSessionId &&
+      response.activeSessionId !== response.archived?.id
+        ? sessionList.value.find((item) => item && item.id === response.activeSessionId) || null
+        : null;
+    let extra = '';
+    if (replacement) {
+      extra = ` Sesi baharu "${replacement.name || 'Baharu'}" dimulakan dengan set soalan kosong.`;
+    } else if (promoted) {
+      extra = ` Peranan utama dipindahkan kepada "${promoted.name || promoted.id}".`;
+    }
     toastSuccess(
-      `Sesi "${response.archived?.name || archivedName}" diarkibkan.${
+      `Sesi "${archivedLabel}" diarkibkan.${extra}${
         Number(response.activeAttemptsTerminated || 0) > 0
           ? ` ${response.activeAttemptsTerminated} percubaan aktif ditamatkan tanpa markah.`
           : ''
       }`,
-      5200
+      extra ? 5600 : 4200
     );
     emit('changed');
   } catch (error) {
@@ -285,6 +361,9 @@ async function submitArchive(force) {
         <h2 class="panel-title !mt-0">Senarai Sesi</h2>
         <span class="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-extrabold tabular-nums text-slate-600">
           {{ sessionList.length }} sesi
+          <template v-if="sessionList.some((item) => isArchived(item))">
+            · {{ sessionList.filter((item) => isArchived(item)).length }} arkib
+          </template>
         </span>
       </div>
       <p v-if="!sessionList.length" class="px-5 py-8 text-center text-sm text-slate-400">
@@ -311,7 +390,7 @@ async function submitArchive(force) {
                 type="button"
                 class="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-bold text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-200"
                 :title="item.accessCode ? 'Klik untuk ' + (visibleCodes[item.id] ? 'sembunyi' : 'tunjuk') + ' kod' : 'Tiada kod — klik untuk tetapkan'"
-                @click="item.accessCode ? toggleCode(item.id) : openEdit(item)"
+                @click="onCodeClick(item)"
               >
                 <KeyRound class="h-3 w-3 text-emerald-600" />
                 <template v-if="item.accessCode">
@@ -342,7 +421,12 @@ async function submitArchive(force) {
             </p>
           </div>
           <div class="flex shrink-0 flex-wrap items-center gap-2">
-            <button type="button" class="btn-secondary !px-3 !py-2 text-xs" @click="openEdit(item)">
+            <button
+              v-if="!isArchived(item)"
+              type="button"
+              class="btn-secondary !px-3 !py-2 text-xs"
+              @click="openEdit(item)"
+            >
               <Pencil class="h-3.5 w-3.5" />
               Nama / Kod
             </button>
@@ -509,8 +593,7 @@ async function submitArchive(force) {
           </p>
         </template>
         <p v-else class="text-sm leading-relaxed text-slate-500">
-          Selepas diarkibkan, sesi baharu akan dimulakan secara automatik dengan set soalan kosong. Sesi arkib
-          tidak boleh menerima percubaan baharu.
+          {{ archiveImpactText(archiveTarget) }}
         </p>
         <p v-if="archiveError" class="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-700 ring-1 ring-rose-100">
           {{ archiveError }}

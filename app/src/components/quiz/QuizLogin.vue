@@ -15,7 +15,8 @@ import {
   BookOpenText,
   Info,
   AlertCircle,
-  ClipboardList
+  ClipboardList,
+  Layers
 } from '@lucide/vue';
 import AppLogo from '../AppLogo.vue';
 import AppSpinner from '../AppSpinner.vue';
@@ -245,7 +246,19 @@ function submit() {
               <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
               <p>
                 Nama dan kelas diambil daripada senarai rasmi kelas. Setiap matrik hanya dibenarkan
-                <strong class="font-semibold text-slate-600">satu percubaan</strong>.
+                <strong class="font-semibold text-slate-600">satu percubaan</strong> bagi setiap sesi.
+              </p>
+            </div>
+
+            <div
+              v-if="Number(info.activeSessions || 0) > 1"
+              class="mt-3 flex items-start gap-2.5 rounded-xl bg-sky-50 px-3.5 py-3 text-xs leading-relaxed text-sky-800 ring-1 ring-sky-100"
+            >
+              <Layers class="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+              <p>
+                <strong class="font-semibold">{{ info.activeSessions }} sesi aktif.</strong>
+                Subjek, masa dan soalan di atas ialah pratonton salah satu sesi; kertas sebenar anda ditentukan oleh
+                <strong class="font-semibold">kod sesi</strong> yang dimasukkan.
               </p>
             </div>
 

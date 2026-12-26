@@ -428,7 +428,7 @@ onMounted(() => {
               @change="onSessionChange"
             >
               <option v-for="item in sessions" :key="item.id" :value="item.id">
-                {{ item.name }} — {{ item.status === 'aktif' ? 'Aktif' : 'Arkib' }}
+                {{ item.name }} — {{ item.status || 'Aktif' }}
               </option>
               <option value="all">Semua Sesi (Gabungan)</option>
             </select>

@@ -26,6 +26,7 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   token: { type: String, default: '' },
   session: { type: Object, default: () => ({}) },
+  primarySession: { type: Object, default: () => ({}) },
   sessions: { type: Array, default: () => [] },
   questionCount: { type: Number, default: 0 }
 });
@@ -71,9 +72,55 @@ function insertPlaceholder(token) {
 
 /* ------------------------------ Sesi semasa ------------------------------- */
 const activeAttempts = computed(() => Number(props.session?.activeAttempts || 0));
+const isPrimarySession = computed(() => {
+  const id = String(props.session?.id || '');
+  if (!id) return false;
+  if (props.primarySession && props.primarySession.id) {
+    return id === String(props.primarySession.id);
+  }
+  return props.session?.status === 'Utama';
+});
 const archivedSessions = computed(() =>
-  props.sessions.filter((item) => item && (item.status === 'arkib' || item.id !== props.session?.id))
+  props.sessions.filter(
+    (item) =>
+      item &&
+      (String(item.statusRaw || '') === 'arkib' ||
+        item.status === 'Arkib' ||
+        item.status === 'arkib')
+  )
 );
+const otherActiveSessions = computed(() =>
+  props.sessions.filter(
+    (item) =>
+      item &&
+      item.id &&
+      item.id !== props.session?.id &&
+      String(item.statusRaw || item.status || 'aktif') !== 'arkib' &&
+      item.status !== 'Arkib' &&
+      item.status !== 'arkib'
+  )
+);
+const promotionTarget = computed(() => {
+  let newest = null;
+  otherActiveSessions.value.forEach((item) => {
+    if (!newest || String(item.createdAt || '').localeCompare(String(newest.createdAt || '')) > 0) {
+      newest = item;
+    }
+  });
+  return newest;
+});
+const archivePromotesPrimary = computed(
+  () => isPrimarySession.value && otherActiveSessions.value.length > 0
+);
+const archiveCreatesReplacement = computed(
+  () => isPrimarySession.value && !archivePromotesPrimary.value
+);
+const archiveButtonLabel = computed(() => {
+  if (isPrimarySession.value) {
+    return archivePromotesPrimary.value ? 'Arkib Sesi Utama' : 'Arkib Sesi & Mula Sesi Baharu';
+  }
+  return 'Arkibkan Sesi';
+});
 
 /* ----------------------------- Archive modal ------------------------------ */
 const showArchive = ref(false);
@@ -81,12 +128,27 @@ const archiveStep = ref('form'); // form | force
 const newSessionName = ref('');
 const archiveBusy = ref(false);
 const archiveError = ref('');
+const dirtyAcknowledged = ref(false);
+
+function confirmDiscardDirty() {
+  if (!props.dirty || dirtyAcknowledged.value) return true;
+  if (
+    !window.confirm(
+      'Terdapat perubahan konfigurasi yang belum disimpan. Mengarkibkan sesi akan membuang perubahan tersebut. Teruskan?'
+    )
+  ) {
+    return false;
+  }
+  dirtyAcknowledged.value = true;
+  return true;
+}
 
 function openArchive() {
   if (archiveBusy.value) return;
   archiveStep.value = 'form';
   newSessionName.value = '';
   archiveError.value = '';
+  dirtyAcknowledged.value = false;
   showArchive.value = true;
 }
 
@@ -116,13 +178,17 @@ function requestArchive() {
 
 async function submitArchive(force) {
   if (archiveBusy.value) return;
+  if (!confirmDiscardDirty()) return;
   archiveBusy.value = true;
   archiveError.value = '';
   try {
-    const response = await api.adminArchiveSession(props.token, {
-      newName: newSessionName.value.trim(),
-      force: !!force
-    });
+    const payload = { force: !!force, sessionId: props.session?.id || '' };
+    if (archiveCreatesReplacement.value) {
+      // Primary with no other active session: the server creates a fresh
+      // replacement with an empty question set.
+      payload.newName = newSessionName.value.trim();
+    }
+    const response = await api.adminArchiveSession(props.token, payload);
     showArchive.value = false;
     emit('archived', response);
   } catch (error) {
@@ -405,13 +471,28 @@ function onSave() {
                 <div>
                   <h2 class="panel-title">Sesi Ujian</h2>
                   <p class="panel-subtitle">
-                    Arkib sesi mengekalkan keputusan lama dan memulakan sesi baharu yang aktif.
+                    <template v-if="isPrimarySession">
+                      Sesi utama menggunakan kod lalai global dan menjadi sasaran kod akses lama.
+                    </template>
+                    <template v-else>
+                      Sesi ini ialah kertas bebas dengan kod sesi sendiri; sesi utama tidak terjejas.
+                    </template>
                   </p>
                 </div>
               </div>
-              <span class="badge shrink-0 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">
-                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-                Aktif
+              <span
+                class="badge shrink-0"
+                :class="
+                  isPrimarySession
+                    ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200'
+                    : 'bg-sky-50 text-sky-800 ring-1 ring-sky-200'
+                "
+              >
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="isPrimarySession ? 'bg-emerald-500' : 'bg-sky-500'"
+                ></span>
+                {{ isPrimarySession ? 'Utama' : 'Aktif' }}
               </span>
             </div>
 
@@ -421,6 +502,7 @@ function onSave() {
                   <p class="text-base font-extrabold text-slate-900">{{ session.name || 'Sesi 1' }}</p>
                   <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                     <span class="font-mono">{{ session.id }}</span>
+                    <span v-if="session.accessCode">· Kod <span class="font-mono font-bold text-slate-600">{{ session.accessCode }}</span></span>
                     <span v-if="session.createdAt">· Dimulakan {{ formatDateTime(session.createdAt) }}</span>
                   </p>
                 </div>
@@ -476,7 +558,7 @@ function onSave() {
                   @click="openArchive"
                 >
                   <Archive class="h-4 w-4" />
-                  Arkib Sesi &amp; Mula Sesi Baharu
+                  {{ archiveButtonLabel }}
                 </button>
               </div>
             </div>
@@ -512,14 +594,24 @@ function onSave() {
     <!-- Archive session modal -->
     <AppModal
       :open="showArchive"
-      :title="archiveStep === 'force' ? 'Sahkan Penamatan Percubaan Aktif' : 'Arkib Sesi & Mula Sesi Baharu'"
+      :title="
+        archiveStep === 'force'
+          ? 'Sahkan Penamatan Percubaan Aktif'
+          : isPrimarySession
+            ? archivePromotesPrimary
+              ? 'Arkib Sesi Utama'
+              : 'Arkib Sesi Utama & Mula Sesi Baharu'
+            : 'Arkibkan Sesi'
+      "
       :subtitle="archiveStep === 'force' ? 'Pengesahan kedua diperlukan sebelum sesi diarkibkan.' : 'Tindakan ini tidak memadam keputusan atau percubaan lama.'"
       max-width="max-w-xl"
       @close="closeArchive"
     >
       <div v-if="archiveStep === 'form'" class="space-y-4">
         <div class="rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Sesi semasa</p>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            {{ isPrimarySession ? 'Sesi utama semasa' : 'Sesi akan diarkibkan' }}
+          </p>
           <p class="mt-1 text-base font-extrabold text-slate-900">{{ session.name || 'Sesi 1' }}</p>
           <p class="mt-0.5 text-xs text-slate-500">
             <span class="font-mono">{{ session.id }}</span> ·
@@ -527,7 +619,7 @@ function onSave() {
           </p>
         </div>
 
-        <div>
+        <div v-if="archiveCreatesReplacement">
           <label for="archive-new-name" class="label">Nama Sesi Baharu (pilihan)</label>
           <input
             id="archive-new-name"
@@ -548,9 +640,41 @@ function onSave() {
             Perkara yang akan berlaku:
           </p>
           <ul class="list-disc space-y-1 pl-5 marker:text-amber-500">
-            <li>Sesi semasa ditanda <strong class="font-bold">arkib</strong>. Semua keputusan dan percubaan disimpan dan masih boleh dilihat dalam tab Keputusan.</li>
-            <li>Semua soalan dalam tab <strong class="font-bold">Soalan</strong> akan dikosongkan untuk set soalan baharu.</li>
-            <li>Konfigurasi, Tetapan Akses dan senarai Pelajar dikekalkan untuk sesi baharu.</li>
+            <li>
+              Sesi <strong class="font-bold">{{ session.name || 'Sesi 1' }}</strong> ditanda
+              <strong class="font-bold">arkib</strong>. Semua keputusan dan percubaan disimpan dan masih boleh dilihat
+              dalam tab Keputusan.
+            </li>
+            <template v-if="archivePromotesPrimary">
+              <li>
+                Peranan sesi utama dipindahkan kepada
+                <strong class="font-bold">{{ promotionTarget?.name || 'sesi aktif lain' }}</strong>
+                (kod akses lalai kini merujuk sesi tersebut).
+              </li>
+              <li>
+                Tiada sesi baharu dicipta. Sesi aktif lain dan soalan masing-masing
+                <strong class="font-bold">tidak terjejas</strong>.
+              </li>
+              <li>Soalan sesi ini disimpan bersama arkib dan tidak boleh disunting lagi.</li>
+            </template>
+            <template v-else-if="archiveCreatesReplacement">
+              <li>
+                Sesi utama baharu akan dicipta secara automatik dengan
+                <strong class="font-bold">kod sesi unik</strong> dan set soalan kosong.
+              </li>
+              <li>
+                Semua soalan dalam tab <strong class="font-bold">Soalan</strong> untuk sesi utama akan dikosongkan untuk
+                set soalan baharu.
+              </li>
+              <li>Konfigurasi, Tetapan Akses dan senarai Pelajar dikekalkan untuk sesi baharu.</li>
+            </template>
+            <template v-else>
+              <li>
+                Sesi utama dan sesi aktif lain <strong class="font-bold">tidak terjejas</strong>; tiada sesi baharu
+                dicipta.
+              </li>
+              <li>Soalan sesi ini disimpan bersama arkib dan tidak boleh disunting lagi.</li>
+            </template>
             <li>Perubahan yang belum disimpan dalam tab lain akan dibuang.</li>
           </ul>
         </div>
@@ -581,10 +705,21 @@ function onSave() {
         </div>
 
         <div class="rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs leading-relaxed text-slate-600">
-          Sesi baharu: <strong class="font-bold text-slate-900">{{ newSessionName.trim() || 'Nama lalai' }}</strong>
-          <br />
-          Sesi semasa <strong class="font-bold text-slate-900">{{ session.name || 'Sesi 1' }}</strong> akan diarkibkan
-          dan soalan akan dikosongkan.
+          <template v-if="archivePromotesPrimary">
+            Peranan utama dipindahkan kepada
+            <strong class="font-bold text-slate-900">{{ promotionTarget?.name || 'sesi aktif lain' }}</strong>.
+            Sesi semasa <strong class="font-bold text-slate-900">{{ session.name || 'Sesi 1' }}</strong> akan diarkibkan.
+          </template>
+          <template v-else-if="archiveCreatesReplacement">
+            Sesi baharu: <strong class="font-bold text-slate-900">{{ newSessionName.trim() || 'Nama lalai' }}</strong>
+            <br />
+            Sesi semasa <strong class="font-bold text-slate-900">{{ session.name || 'Sesi 1' }}</strong> akan diarkibkan
+            dan soalan akan dikosongkan.
+          </template>
+          <template v-else>
+            Sesi <strong class="font-bold text-slate-900">{{ session.name || 'Sesi 1' }}</strong> akan diarkibkan.
+            Sesi utama tidak terjejas.
+          </template>
         </div>
       </div>
 

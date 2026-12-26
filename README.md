@@ -27,7 +27,7 @@ app/                       Sumber front-end Vue 3 + Vite + Tailwind CSS v4
   src/components/quiz/     QuizLogin, QuizRunner, QuizResult
   src/components/admin/    AdminLogin, AdminDashboard, AdminConfigTab, AdminSessionsTab,
                            AdminQuestionsTab, AdminRosterTab, AdminSettingsTab, AdminResultsTab
-apps-script/Code.gs        Backend Apps Script v2.0.0 (satu fail, tampal ke editor Apps Script)
+apps-script/Code.gs        Backend Apps Script v3.0.0 (satu fail, tampal ke editor Apps Script)
 tests/                     Unit test logik tulen backend (node:test, tanpa dependensi)
   helpers/load-code.js     Memuatkan Code.gs dalam vm sandbox dengan perkhidmatan Apps Script dipalsukan
   *.test.js                parseAnswers_, normalizeQuestionsInput_, submissionSummary_, helper validasi, dll.
@@ -74,7 +74,7 @@ Backend diuji **terhadap kod produksi sebenar** — tiada kod diekstrak atau did
   penulisan semula tab Attempts/Submissions — boleh diuji tanpa Google Sheets.
 
 ```powershell
-npm test         # semua 71 ujian (node --test, Node.js 20+)
+npm test         # semua 106 ujian (node --test, Node.js 20+)
 npm run test:watch
 ```
 
@@ -105,7 +105,7 @@ node scripts/check-build-drift.mjs
 
 ---
 
-## Backend Apps Script v2.0.0
+## Backend Apps Script v3.0.0
 
 > **Penting sebelum naik taraf:** buat salinan sandaran (backup) spreadsheet terlebih dahulu. `setupTestData` menambah lajur/tab baharu secara idempotent dan tidak memadam data lama, tetapi sandaran tetap disyorkan.
 
@@ -136,16 +136,16 @@ node scripts/check-build-drift.mjs
 
 | Tindakan | Awam/Admin | Keterangan |
 |---|---|---|
-| `ping` | Awam | Semakan versi (`2.0.0`) & masa pelayan |
-| `public_config` | Awam | Konfigurasi paparan (`kod`, `subjek`, `semester`, `maxTime`, `totalMin`, `arahan`, `mode`), `questionCount`, `totalMarks`, `serverTime` — tanpa rahsia |
-| `start` | Awam | `{matric, code}` → sahkan kod + roster, cipta/sambung percubaan **dalam sesi aktif**, pulangkan token, `expires`, `serverTime`, susunan soalan dan soalan (tanpa `correct`/`explanation` dalam mod `exam`) |
-| `submit` | Awam | `{token, matric, answers}` → pelayan kira semula markah menggunakan `Soalan` semasa dan snapshot identiti/config sesi aktif; `details` (termasuk teks soalan, pilihan, jawapan dipilih/betul, penerangan) hanya dipulangkan dalam mod `practice` |
+| `ping` | Awam | Semakan versi (`3.0.0`) & masa pelayan |
+| `public_config` | Awam | Konfigurasi paparan (`kod`, `subjek`, `semester`, `maxTime`, `totalMin`, `arahan`, `mode`), `questionCount`, `activeSessions`, `totalMarks`, `serverTime` — tanpa rahsia. Jika kertas sesi utama kosong tetapi sesi aktif lain ada soalan, pratonton menggunakan sesi tersebut supaya pelajar masih boleh sampai ke borang log masuk |
+| `start` | Awam | `{matric, code}` → sahkan kod sesi (atau kod global lama → sesi utama) + roster, cipta/sambung percubaan **dalam sesi berkenaan** (satu percubaan terbuka bagi setiap matrik bagi setiap sesi), pulangkan token, `expires`, `serverTime`, susunan soalan dan soalan daripada snapshot sesi itu (tanpa `correct`/`explanation` dalam mod `exam`) |
+| `submit` | Awam | `{token, matric, answers}` → pelayan kira semula markah menggunakan snapshot soalan, masa, mod dan identiti/config **sesi percubaan itu**; `details` (termasuk teks soalan, pilihan, jawapan dipilih/betul, penerangan) hanya dipulangkan dalam mod `practice` |
 | `admin_login` | Admin | `{password}` → `{token, expiresAt}`; ralat `ADMIN_LOGIN` / `ADMIN_NOT_SET` |
 | `admin_logout` | Admin | `{token}` → batalkan sesi |
-| `admin_bootstrap` | Admin | Muat config, settings, roster, `session`, `sessions`, `passwordSet`, `serverTime` |
+| `admin_bootstrap` | Admin | Muat config, settings, roster, `session` (sesi utama), `primarySession`, `sessions` (dengan kiraan langsung), `passwordSet`, `serverTime` |
 | `admin_save_config` | Admin | Simpan config (`kod`, `subjek`, `semester`, `max_time`, `total_min`, `mode`, `arahan`) dengan pengesahan pelayan; `arahan` maksimum 4000 aksara (boleh kosong); `sessionId` pilihan — jika diberi, config disimpan pada **snapshot sesi itu** (mirror ke tab `Config` global hanya untuk sesi utama) |
-| `admin_save_settings` | Admin | Simpan `access_code`, `code_mode`, `require_roster` |
-| `admin_save_roster` | Admin | Simpan keseluruhan roster (normalisasi matrik huruf besar, semak pendua, had 1000 baris) |
+| `admin_save_settings` | Admin | Simpan `access_code`, `code_mode`, `require_roster`; kod global (mod `shared`) ditolak dengan `CODE_TAKEN` jika bertindih dengan kod sesi |
+| `admin_save_roster` | Admin | Simpan keseluruhan roster (normalisasi matrik huruf besar, semak pendua, had 1000 baris); kod pelajar ditolak dengan `CODE_TAKEN` jika bertindih dengan kod sesi |
 | `admin_change_password` | Admin | `{token, currentPassword, newPassword}` → tukar `ADMIN_PASSWORD`, **putarkan semua sesi**, pulangkan token baharu |
 | `admin_create_session` | Admin | `{token, name?, accessCode?}` → cipta sesi baharu yang boleh aktif serta-merta (snapshot config semasa disalin; soalan kosong; nama lalai `Sesi N`); kod akses jana sendiri jika tidak diberi (6 aksara tanpa 0/O/1/I/L), kod diminta mesti unik (`CODE_TAKEN`) dan 4–30 aksara (`CODE_INVALID`) |
 | `admin_save_session` | Admin | `{token, sessionId, name?, accessCode?}` → kemaskini nama dan/atau kod akses sesi; `accessCode` tidak diberikan = kekalkan kod sedia ada, `''` = padam kod; kod mesti unik (`CODE_TAKEN`) |
@@ -153,7 +153,7 @@ node scripts/check-build-drift.mjs
 | `admin_save_questions` | Admin | `{token, sessionId?, questions}` → ganti **snapshot soalan sesi** (maks 500 soalan; setiap soalan: teks ≤ 2000, 4 pilihan ≤ 500 setiap satu, jawapan betul 1–4 / `correct` 0–3, keterangan ≤ 2000); soalan disimpan pada sesi sahaja (tab `Soalan` global tidak disentuh); ditolak dengan `ACTIVE_ATTEMPTS` jika ada percubaan aktif **dalam sesi itu** |
 | `admin_results` | Admin | `{token, sessionId}` → `{sessions, activeSessionId, sessionId, submissions}`; `sessionId` boleh ID sesi, kosong (sesi aktif) atau `all` |
 | `admin_result_detail` | Admin | `{token, row}` → `{submission, details}`; `details` diperkaya daripada snapshot sesi jika rekod lama hanya ada `q/selected/correct` |
-| `admin_archive_session` | Admin | `{token, sessionId?, newName?, force?}` → arkib sesi (dengan snapshot config/soalan + kiraan). **Tanpa `sessionId`:** arkib sesi aktif & cipta sesi gantian baharu dengan kod akses unik (mod legacy, `Soalan` global dikosongkan). **Dengan `sessionId`:** arkib **hanya** sesi itu — sesi aktif lain tidak terjejas dan tiada sesi gantian dibuat. Tanpa `force:true` ia menolak dengan `ACTIVE_ATTEMPTS` jika sesi itu ada percubaan terbuka; `force:true` menamatkan percubaan aktif tanpa markah (`used=true`, `score=''`) dan mengekalkan semua `Attempts`/`Submissions` |
+| `admin_archive_session` | Admin | `{token, sessionId?, newName?, force?}` → arkib sesi (dengan snapshot config/soalan + kiraan) dan pulangkan `archived`, `session`, `activeSessionId`, `replacementSession`, `activeAttemptsTerminated`, `questionCount`. **Dengan `sessionId`:** arkib sesi itu sahaja; jika ia sesi utama, peranan utama dipindahkan kepada sesi aktif lain (terbaharu mengikut `createdAt`) atau, jika tiada sesi aktif lain, sesi pengganti baharu (`newName` pilihan) dicipta dengan snapshot soalan kosong `[]`. **Tanpa `sessionId` (legacy):** arkib sesi aktif & cipta sesi gantian baharu dengan kod akses unik (`Soalan` global dikosongkan). Sesi arkib menolak suntingan config/soalan/nama/kod. Tanpa `force:true` ia menolak dengan `ACTIVE_ATTEMPTS` jika sesi itu ada percubaan terbuka; `force:true` menamatkan percubaan aktif tanpa markah (`used=true`, `score=''`) dan mengekalkan semua `Attempts`/`Submissions`. Baris lama tanpa `session_id` hanya dianggap milik sesi utama |
 
 Semua tindakan admin (kecuali `admin_login`) memerlukan `token` dalam badan POST. Token tidak sah/tamat tempoh memulangkan `{ok:false, code:'ADMIN_AUTH', ...}` dan UI admin akan kembali ke skrin log masuk. Muatan lama (`submit` tanpa token) masih diterima sebagai `LEGACY_UNVERIFIED` untuk kesinambungan.
 
@@ -215,15 +215,15 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
    - **Maklumat Subjek:** kod subjek, nama subjek, semester.
    - **Masa & Mod Ujian:** had masa setiap soalan (10–3600 saat), jumlah masa keseluruhan (1–600 minit), mod (`Latihan`/`Peperiksaan`).
    - **Arahan Ujian:** teks bebas (satu baris satu arahan, maks 4000 aksara) dengan butang sisip placeholder (`{maxTime}`, `{totalMin}`, `{questionCount}`) dan pratonton langsung. Kosongkan untuk menyembunyikan bahagian arahan pada skrin log masuk.
-   - **Sesi Ujian:** paparan sesi aktif (nama, bilangan soalan/pelajar/percubaan/keputusan), amaran percubaan aktif, butang **Urus Soalan**, dan **Arkib Sesi & Mula Sesi Baharu**. Untuk pengurusan penuh (cipta, kod akses, arkib mana-mana sesi) gunakan tab **Sesi**.
+   - **Sesi Ujian:** memaparkan sesi yang dipilih pada pemilih sesi bar alat (nama, kod sesi, bilangan soalan/percubaan/keputusan) dengan lencana `Utama`/`Aktif`; kad `Utama` boleh diarkibkan untuk memindahkan peranan utama kepada sesi aktif lain atau, jika tiada, memulakan sesi gantian baharu. Untuk pengurusan penuh (cipta, kod akses, arkib mana-mana sesi) gunakan tab **Sesi**.
    - Pautan Google Drive / Sheet telah dibuang daripada UI dan konfigurasi.
 5. **Sesi** — pengurusan sesi ujian berbilang (setiap sesi = kertas Fully mandiri: soalan, masa & kod akses sendiri)
    - **Senarai sesi** dengan lencana status (`Utama` untuk sesi aktif utama `Settings.active_session_id`, `Aktif`, `Arkib`), kiraan soalan/percubaan/keputusan dan tarikh.
    - **Cipta sesi baharu:** nama (pilihan, lalai `Sesi N`), kod akses dengan penjana rawak & butang **salin**; sesi baharu boleh aktif serta-merta bersesama sesi lain.
    - **Kod akses sesi:** ditapis (mask) secara lalai dengan togol papar/sorok; pelajar memasukkan kod sesi di skrin log masuk untuk menyertai sesi itu (kod akses global lama masih resolusi ke sesi utama).
-   - **Sunting sesi:** tukar nama dan/atau set/kosongkan kod akses; kod mesti unik merentas semua sesi.
-   - **Arkib sesi:** arkib mana-mana sesi aktif — sesi lain tidak terjejas (tiada sesi gantian). Jika sesi itu ada percubaan terbuka, pengesahan dua langkah diperlukan (`force:true`) yang menamatkan percubaan tanpa markah.
-   - Tab ini juga menyegarkan semula bootstrap dashboard (dengan pengesahan jika ada perubahan belum disimpan di tab lain).
+   - **Sunting sesi:** tukar nama dan/atau set/kosongkan kod akses; kod mesti unik merentas semua sesi, kod global dan kod pelajar. Sesi arkib tidak boleh disunting.
+   - **Arkib sesi:** arkib mana-mana sesi aktif. Sesi bukan utama ditanda arkib tanpa menjejaskan sesi lain; mengarkibkan sesi utama memindahkan peranan utama kepada sesi aktif terbaharu, atau mencipta sesi pengganti baharu dengan set soalan kosong jika tiada sesi aktif lain. Jika sesi itu ada percubaan terbuka, pengesahan dua langkah diperlukan (`force:true`) yang menamatkan percubaan tanpa markah.
+   - Tab ini juga menyegarkan semula bootstrap dashboard; perubahan belum disimpan dalam tab lain disahkan terlebih dahulu sebelum tindakan sesi dihantar ke pelayan.
 6. **Soalan**
    - **Pemilih sesi** pada bar alat: sunting soalan mana-mana sesi aktif (setiap sesi menyimpan snapshot soalan sendiri); amaran jika ada perubahan belum disimpan semasa tukar sesi; jika sesi dipilih diarkibkan, editor jatuh kembali ke sesi utama.
    - Tambah, sunting, susun semula (naik/turun) dan padam soalan; setiap soalan mempunyai 4 pilihan jawapan, satu jawapan betul dan keterangan pilihan (Arab RTL dipaparkan dengan baik).
@@ -250,20 +250,20 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
 
 ### Arkib Sesi & Mula Sesi Baharu
 
-- Boleh dilakukan dari kad **Sesi Ujian** dalam tab **Konfigurasi** (mod legacy: arkib sesi aktif **dan** cipta sesi gantian baharu secara automatik), atau dari tab **Sesi** (arkib mana-mana sesi sahaja — sesi aktif lain tidak terjejas dan tiada sesi gantian dibuat).
-- **Kesan:** sesi aktif ditanda `arkib` dengan snapshot config/soalan dan kiraan; sesi baharu `aktif` dicipta (nama boleh ditentukan, lalai `Sesi N`); **`Soalan` dikosongkan** supaya set soalan baharu boleh dimasukkan/diimport; `Config` (termasuk arahan), `Tetapan Akses` dan `Pelajar` dikekalkan; semua `Attempts`/`Submissions` lama **tidak dipadam** dan kekal boleh dilihat dalam **Keputusan**.
-- Jika masih ada percubaan aktif dalam sesi semasa:
+- Boleh dilakukan dari kad **Sesi Ujian** dalam tab **Konfigurasi** (sesi yang dipilih; jika ia sesi utama, peranan utama dipindahkan atau sesi gantian dicipta mengikut kewujudan sesi aktif lain) atau dari tab **Sesi** (arkib mana-mana sesi; peraturan utama yang sama).
+- **Kesan:** sesi ditanda `arkib` dengan snapshot config/soalan dan kiraan; jika sesi utama diarkibkan, `Settings.active_session_id` dikemas kini kepada sesi aktif terbaharu atau sesi pengganti baharu dicipta dengan kod akses unik dan snapshot soalan kosong `[]` (nama boleh ditentukan, lalai `Sesi N`; `Config`, `Tetapan Akses` dan `Pelajar` dikekalkan); semua `Attempts`/`Submissions` lama **tidak dipadam** dan kekal boleh dilihat dalam **Keputusan**.
+- Jika masih ada percubaan aktif dalam sesi yang diarkibkan:
   1. Permintaan pertama tanpa `force` ditolak (`ACTIVE_ATTEMPTS`) dan modal memaparkan amaran bilangan percubaan aktif.
   2. Pengesahan kedua diperlukan; hanya selepas itu `force:true` dihantar.
   3. Percubaan aktif ditamatkan **serta-merta tanpa markah** (`used=true`, `score=''`) dan pelajar tersebut tidak boleh menghantar jawapan; mereka perlu menunggu sesi baharu dan log masuk semula.
-- Selepas arkib berjaya, dashboard memuat semula data; tab **Keputusan** dimuat semula untuk sesi baharu dan tab **Soalan** menunjukkan keadaan kosong sedia untuk set soalan baharu.
+- Selepas arkib berjaya, dashboard memuat semula data; tab **Keputusan** dimuat semula untuk sesi aktif dan editor **Soalan** menunjukkan kertas sesi aktif (kosong jika sesi pengganti baharu dicipta).
 
 ---
 
 ## Migrasi daripada versi lama (senarai semak)
 
 - [ ] **Backup** spreadsheet ujian (Fail → Make a copy).
-- [ ] Tampal `apps-script/Code.gs` v2.0.0 dan deploy versi baharu (langkah di atas).
+- [ ] Tampal `apps-script/Code.gs` v3.0.0 dan deploy versi baharu (langkah di atas).
 - [ ] Tetapkan `ADMIN_PASSWORD` dalam Script Properties; jalankan `setupTestData` (migrasi idempotent: tab `Sesi`, lajur `arahan`/`session_id`/`mode`, sesi aktif `sesi-1`).
 - [ ] **Hentikan penerbitan (Publish to web)** tab `Soalan` dan `Config` kerana kedua-duanya mengandungi kunci jawapan. Front-end baharu tidak lagi membacanya.
 - [ ] Buang lajur `pw` daripada `Config` jika masih ada (tidak lagi digunakan; nilai `abcde123456` dalam CSV terbitan lama mesti dianggap terdedah).
@@ -272,7 +272,7 @@ Token sesi admin: rawak, sah **4 jam**, maksimum **20 sesi** aktif, disimpan dal
 - [ ] Semak `Pelajar`: buang matrik ujian (`TEST123456`, `abc123456`, dll.) dan pastikan pelajar sebenar berstatus aktif.
 - [ ] Lajur lama `link_gdrive`/`link_sheets` dalam `Config` boleh dibiarkan; ia diabaikan dan tidak dihantar ke pelayar.
 - [ ] Bina semula front-end (`cd app && bun run build`) dan commit `index.html` + `assets/` + `app/bun.lock` (termasuk pakej `fflate`).
-- [ ] Uji `ping` (versi `2.0.0`), `public_config`, satu percubaan latihan, satu log masuk admin, **Soalan** (simpan/import), **Keputusan** (butiran + PDF + ZIP) dan aliran arkib pada salinan/sesi ujian sebenar sebelum membuka peperiksaan sebenar.
+- [ ] Uji `ping` (versi `3.0.0`), `public_config`, satu percubaan latihan, satu log masuk admin, **Soalan** (simpan/import), **Keputusan** (butiran + PDF + ZIP) dan aliran arkib pada salinan/sesi ujian sebenar sebelum membuka peperiksaan sebenar.
 
 ---
 

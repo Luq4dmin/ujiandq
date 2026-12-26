@@ -1,5 +1,5 @@
 /**
- * UJIAN DQ — Apps Script backend (v2.0.0)
+ * UJIAN DQ — Apps Script backend (v3.0.0)
  *
  * Bound to the exam spreadsheet. Reads private tabs and acts as the
  * authoritative grader. The browser never needs the answer key.
@@ -50,7 +50,7 @@ const SUBMISSION_HEADERS = [
 ];
 
 const DEFAULT_ARAHAN = [
-  'Log masuk menggunakan nombor matrik dan kod akses kelas anda.',
+  'Log masuk menggunakan nombor matrik dan kod sesi anda.',
   'Setiap soalan mempunyai had masa {maxTime} saat. Jika masa tamat, soalan itu dikira salah dan ujian bergerak ke soalan seterusnya.',
   'Jumlah masa keseluruhan ialah {totalMin} minit. Jawapan dihantar secara automatik apabila masa tamat.',
   'Markah dikira dan disahkan oleh pelayan. Dalam mod peperiksaan, jawapan dikunci apabila anda meneruskan ke soalan seterusnya. Dalam mod latihan, maklum balas dan penerangan dipaparkan serta-merta.'
@@ -60,7 +60,7 @@ const MAX_TOTAL_MARKS = 20;
 const MAX_QUESTIONS = 500;
 const SUBMIT_GRACE_MS = 2 * 60 * 1000; // 2 min grace for the submit request itself
 const DEFAULT_TOTAL_MIN = 120;
-const VERSION = '2.0.0';
+const VERSION = '3.0.0';
 const ADMIN_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 const ADMIN_MAX_SESSIONS = 20;
 const ADMIN_LOGIN_DELAY_MS = 800;
@@ -116,12 +116,23 @@ function doPost(e) {
 /* ================================ Actions ================================= */
 
 // Public, read-only configuration for the login screen. Never includes secrets.
-// Shows the primary active session's info; each class enters its own session
-// code, and the actual paper/timing is resolved at start time.
+// Prefers the primary active session's info; if the primary paper is empty but
+// another active session has questions, previews that session so students can
+// still reach the login form. The real paper/timing is resolved at start time.
 function publicConfigAction_() {
   var active = getActiveSession_();
   var resolved = resolveSessionData_(active);
   var sessions = activeSessions_();
+  if (!resolved.questions.length) {
+    for (var i = 0; i < sessions.length; i++) {
+      if (sessions[i].id === active.id) continue;
+      var candidate = resolveSessionData_(sessions[i]);
+      if (candidate.questions.length) {
+        resolved = candidate;
+        break;
+      }
+    }
+  }
   return ok_({
     config: publicConfig_(resolved.cfg),
     questionCount: resolved.questions.length,
@@ -221,11 +232,20 @@ function submitAttempt_(data) {
     if (String(attempt.matric || '').trim().toUpperCase() !== matric) return err_('Token bukan milik matrik ini.');
 
     // Grade against the attempt's OWN session (independent question sets and
-    // timing per session). Fall back to the active session for legacy rows
-    // without a session link, or when the referenced row is missing.
-    var session = attempt.sessionId ? findSessionById_(attempt.sessionId) : null;
-    if (!session && attempt.sessionId && attempt.sessionId !== getActiveSession_().id) {
-      return err_('Sesi percubaan ini telah diarkibkan.');
+    // timing per session). Legacy rows without a session link belong to the
+    // primary session; a missing non-primary session means it was archived.
+    var activeSession = getActiveSession_();
+    var session = null;
+    if (attempt.sessionId) {
+      session = findSessionById_(attempt.sessionId);
+      if (!session) {
+        if (attempt.sessionId !== activeSession.id) {
+          return err_('Sesi percubaan ini telah diarkibkan.');
+        }
+        session = activeSession;
+      }
+    } else {
+      session = activeSession;
     }
     if (session && session.status === 'arkib') return err_('Sesi percubaan ini telah diarkibkan.');
     if (attemptIsUsed_(attempt.used)) return err_('Percubaan ini telah dihantar.');
@@ -529,6 +549,7 @@ function adminSaveConfig_(data) {
   var target = resolveEditableSession_(data);
   if (!target.ok) return target;
   var session = target.session;
+  if (session.status === 'arkib') return err_('Sesi telah diarkibkan. Tidak boleh mengubah konfigurasi sesi arkib.');
   var input = (data && data.config) || {};
   var normalized = normalizeAdminConfig_(input);
   if (!normalized.ok) return normalized;
@@ -538,11 +559,15 @@ function adminSaveConfig_(data) {
   lock.waitLock(10000);
   try {
     var settings = getSettings_();
-    var isPrimary = str_(settings.active_session_id) === str_(session.id);
+    var activeId = str_(getActiveSession_().id);
+    var isPrimary = activeId === str_(session.id);
+    var fresh = findSessionById_(session.id);
+    if (!fresh) return err_('Sesi tidak ditemui.');
+    if (fresh.status === 'arkib') return err_('Sesi telah diarkibkan. Tidak boleh mengubah konfigurasi sesi arkib.');
     // Write the session's own paper settings + timing. Questions are NOT
-    // touched here — each session keeps its own question snapshot.
-    if (session.row) {
-      writeSessionConfigFor_(session.row, clean);
+    // touched here - each session keeps its own question snapshot.
+    if (fresh.row) {
+      writeSessionConfigFor_(fresh.row, clean);
     }
     // Mirror to the global Config tab for the primary session so the legacy
     // tab stays in sync for deployments still reading from it.
@@ -563,7 +588,7 @@ function adminSaveConfig_(data) {
         sh.getRange(2, col + 1).setValue(clean[field]);
       });
     }
-    var updated = findSessionById_(session.id) || session;
+    var updated = findSessionById_(fresh.id) || fresh;
     return ok_({ config: adminConfigFrom_(clean), sessionId: updated.id, session: sessionInfo_(updated) });
   } finally {
     lock.releaseLock();
@@ -589,7 +614,7 @@ function adminCreateSession_(data) {
     sessionsSheet_();
     var rows = readSessions_();
     if (requestedCode && sessionCodeTaken_(requestedCode, null)) {
-      return err_('Kod sesi ini sudah digunakan oleh sesi lain. Pilih kod lain.', 'CODE_TAKEN');
+      return err_('Kod sesi ini sudah digunakan oleh sesi lain, kod akses global atau kod pelajar. Pilih kod lain.', 'CODE_TAKEN');
     }
     var cfg = {};
     try { cfg = getConfig_(); } catch (e) { cfg = {}; }
@@ -643,6 +668,7 @@ function adminSaveSession_(data) {
   try {
     var fresh = findSessionById_(session.id);
     if (!fresh) return err_('Sesi tidak ditemui.');
+    if (fresh.status === 'arkib') return err_('Sesi telah diarkibkan. Tidak boleh mengubah sesi arkib.');
     var sh = sessionsSheet_();
     var out = { name: fresh.name, accessCode: fresh.accessCode };
     if (name) {
@@ -651,7 +677,7 @@ function adminSaveSession_(data) {
     }
     if (code !== null) {
       if (code && sessionCodeTaken_(code, fresh.id)) {
-        return err_('Kod sesi ini sudah digunakan oleh sesi lain. Pilih kod lain.', 'CODE_TAKEN');
+        return err_('Kod sesi ini sudah digunakan oleh sesi lain, kod akses global atau kod pelajar. Pilih kod lain.', 'CODE_TAKEN');
       }
       sh.getRange(fresh.row, 16).setValue(code);
       out.accessCode = code;
@@ -707,6 +733,9 @@ function adminSaveSettings_(data) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
+    if (clean.code_mode === 'shared' && clean.access_code && sessionAccessCodeInUse_(clean.access_code, null)) {
+      return err_('Kod akses global ini sedang digunakan sebagai kod sesi. Pilih kod lain.', 'CODE_TAKEN');
+    }
     var sh = ensureSheet_(getSpreadsheet_(), SHEETS.SETTINGS, ['key', 'value']);
     writeSetting_(sh, 'access_code', clean.access_code);
     writeSetting_(sh, 'code_mode', clean.code_mode);
@@ -780,6 +809,19 @@ function adminSaveRoster_(data) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
+    // Student codes must not collide with session codes either, since login
+    // resolves session codes first.
+    var sessionCodes = {};
+    readSessions_().forEach(function (s) {
+      var c = normalizeAccessCode_(s.accessCode);
+      if (c) sessionCodes[c] = true;
+    });
+    for (var ci = 0; ci < clean.length; ci++) {
+      var studentCode = normalizeAccessCode_(clean[ci][3]);
+      if (studentCode && sessionCodes[studentCode]) {
+        return err_('Baris ' + (ci + 1) + ': kod akses pelajar bertindih dengan kod sesi. Pilih kod lain.', 'CODE_TAKEN');
+      }
+    }
     var ss = getSpreadsheet_();
     var sh = ensureSheet_(ss, SHEETS.ROSTER, ['matric', 'name', 'className', 'code', 'active']);
     var lastRow = Math.max(sh.getLastRow(), 1);
@@ -884,12 +926,17 @@ function getActiveSession_() {
   var sessions = readSessions_();
   if (id) {
     for (var i = 0; i < sessions.length; i++) {
-      if (sessions[i].id === id) return sessions[i];
+      if (sessions[i].id === id && sessions[i].status === 'aktif') return sessions[i];
     }
   }
-  for (var j = sessions.length - 1; j >= 0; j--) {
-    if (sessions[j].status === 'aktif') return sessions[j];
-  }
+  var fallback = null;
+  sessions.forEach(function (s) {
+    if (s.status !== 'aktif') return;
+    if (!fallback || String(s.createdAt || '').localeCompare(String(fallback.createdAt || '')) > 0) {
+      fallback = s;
+    }
+  });
+  if (fallback) return fallback;
   return {
     id: id || 'sesi-1',
     name: 'Sesi 1',
@@ -935,7 +982,7 @@ function findActiveSessionByCode_(code) {
   return null;
 }
 
-function sessionCodeTaken_(code, excludeSessionId) {
+function sessionAccessCodeInUse_(code, excludeSessionId) {
   var target = normalizeAccessCode_(code);
   if (!target) return false;
   var rows = readSessions_();
@@ -943,6 +990,23 @@ function sessionCodeTaken_(code, excludeSessionId) {
     if (excludeSessionId && rows[i].id === excludeSessionId) continue;
     if (normalizeAccessCode_(rows[i].accessCode) === target) return true;
   }
+  return false;
+}
+
+function sessionCodeTaken_(code, excludeSessionId) {
+  var target = normalizeAccessCode_(code);
+  if (!target) return false;
+  if (sessionAccessCodeInUse_(code, excludeSessionId)) return true;
+  // Session codes must not shadow the legacy global access code or any
+  // per-student roster code, because login resolves session codes first.
+  var settings = getSettings_();
+  if (normalizeAccessCode_(settings.access_code) === target) return true;
+  try {
+    var roster = rosterList_();
+    for (var i = 0; i < roster.length; i++) {
+      if (normalizeAccessCode_(roster[i].code) === target) return true;
+    }
+  } catch (e) { /* roster is optional */ }
   return false;
 }
 
@@ -983,8 +1047,8 @@ function sessionQuestionsFor_(session) {
   var s = session || {};
   var json = s.questionsJson == null ? '' : String(s.questionsJson);
   if (json.trim()) return parseSnapshotQuestions_(json);
-  var settings = getSettings_();
-  if (str_(settings.active_session_id) === str_(s.id)) {
+  var active = getActiveSession_();
+  if (active && str_(active.id) === str_(s.id)) {
     try { return loadQuestions_(); } catch (e) { return []; }
   }
   return [];
@@ -996,8 +1060,8 @@ function resolveSessionData_(session) {
   }
   var cfg = sessionConfigFromRecord_(session);
   var questions = sessionQuestionsFor_(session);
-  var settings = getSettings_();
-  var isPrimary = str_(settings.active_session_id) === str_(session.id);
+  var active = getActiveSession_();
+  var isPrimary = active && str_(active.id) === str_(session.id);
   if (isPrimary && (!str_(cfg.kod) || !str_(cfg.subjek))) {
     try {
       var globalCfg = getConfig_();
@@ -1078,19 +1142,22 @@ function nextSessionIdentity_(existingIds) {
 }
 
 function sessionListForUi_() {
-  var settings = getSettings_();
-  var primaryId = str_(settings.active_session_id);
-  var primary = { id: primaryId, name: str_(settings.active_session_name) || 'Sesi 1' };
   var active = getActiveSession_();
+  var primaryId = str_(active.id);
   var rows = readSessions_();
+  var primaryRow = null;
+  rows.forEach(function (s) { if (s.id === primaryId) primaryRow = s; });
+  var primary = { id: primaryId, name: primaryRow ? primaryRow.name : (active.name || 'Sesi 1') };
   var hasActive = false;
-  rows.forEach(function (s) { if (s.id === active.id) hasActive = true; });
+  rows.forEach(function (s) { if (s.id === primaryId) hasActive = true; });
   if (!hasActive) rows.push(active);
+  var stats = liveSessionCounts_(primaryId);
   var list = rows.map(function (s) {
     // Count via the session's real question source: snapshot when present,
     // Soalan-tab fallback for the primary (pre-snapshot) session.
     var count = 0;
     try { count = sessionQuestionsFor_(s).length; } catch (e) { count = 0; }
+    var st = stats[s.id] || { attempts: 0, activeAttempts: 0, submissions: 0 };
     return {
       id: s.id,
       name: s.name,
@@ -1099,8 +1166,9 @@ function sessionListForUi_() {
       createdAt: s.createdAt || '',
       archivedAt: s.archivedAt || '',
       accessCode: s.accessCode || '',
-      attemptCount: s.attemptCount == null ? '' : s.attemptCount,
-      submissionCount: s.submissionCount == null ? '' : s.submissionCount,
+      attemptCount: st.attempts,
+      activeAttempts: st.activeAttempts,
+      submissionCount: st.submissions,
       questionCount: count,
       config: sessionConfigFor_(s)
     };
@@ -1129,10 +1197,13 @@ function attemptIsUsed_(value) {
 
 function countOpenAttemptsForSession_(sessionId) {
   var sid = str_(sessionId);
+  if (!sid) return 0;
+  var primaryId = str_(getActiveSession_().id);
   var now = Date.now();
   var count = 0;
   listAttempts_().forEach(function (a) {
-    var asid = a.sessionId || sid;
+    // Untagged legacy rows belong to the primary session only.
+    var asid = str_(a.sessionId) || primaryId;
     if (asid !== sid) return;
     if (attemptIsUsed_(a.used)) return;
     var exp = Date.parse(a.expires);
@@ -1141,23 +1212,34 @@ function countOpenAttemptsForSession_(sessionId) {
   return count;
 }
 
-function sessionInfo_(session) {
-  var sid = session.id;
+function liveSessionCounts_(primaryId) {
+  var defaultId = str_(primaryId) || str_(getActiveSession_().id);
+  var stats = {};
+  function bucket(id) {
+    if (!stats[id]) stats[id] = { attempts: 0, activeAttempts: 0, submissions: 0 };
+    return stats[id];
+  }
   var now = Date.now();
-  var totalAttempts = 0;
-  var openAttempts = 0;
   listAttempts_().forEach(function (a) {
-    if ((a.sessionId || sid) !== sid) return;
-    totalAttempts += 1;
+    var sid = str_(a.sessionId) || defaultId;
+    var b = bucket(sid);
+    b.attempts += 1;
     if (!attemptIsUsed_(a.used)) {
       var exp = Date.parse(a.expires);
-      if (!isNaN(exp) && exp > now) openAttempts += 1;
+      if (!isNaN(exp) && exp > now) b.activeAttempts += 1;
     }
   });
-  var subCount = 0;
   readSubmissions_().forEach(function (s) {
-    if ((s.sessionId || sid) === sid) subCount += 1;
+    var sid = str_(s.sessionId) || defaultId;
+    bucket(sid).submissions += 1;
   });
+  return stats;
+}
+
+function sessionInfo_(session) {
+  var sid = str_(session.id);
+  var primaryId = str_(getActiveSession_().id);
+  var stats = liveSessionCounts_(primaryId)[sid] || { attempts: 0, activeAttempts: 0, submissions: 0 };
   var questionCount = 0;
   try { questionCount = sessionQuestionsFor_(session).length; } catch (e) { questionCount = 0; }
   var studentCount = 0;
@@ -1169,9 +1251,9 @@ function sessionInfo_(session) {
     createdAt: session.createdAt || '',
     archivedAt: session.archivedAt || '',
     accessCode: session.accessCode || '',
-    activeAttempts: openAttempts,
-    attemptCount: totalAttempts,
-    submissionCount: subCount,
+    activeAttempts: stats.activeAttempts,
+    attemptCount: stats.attempts,
+    submissionCount: stats.submissions,
     questionCount: questionCount,
     studentCount: studentCount,
     config: sessionConfigFor_(session)
@@ -1362,15 +1444,19 @@ function adminSaveQuestions_(data) {
   lock.waitLock(10000);
   try {
     // Re-check under the lock so two admins cannot race past the guard.
+    var fresh = findSessionById_(session.id);
+    if (!fresh) return err_('Sesi tidak ditemui.');
+    if (fresh.status === 'arkib') return err_('Sesi telah diarkibkan. Tidak boleh mengubah soalan sesi arkib.');
     if (countOpenAttemptsForSession_(session.id) > 0) {
       return err_('Tidak boleh mengubah soalan semasa masih ada percubaan aktif dalam sesi ini. Tunggu percubaan tamat atau arkibkan sesi.', 'ACTIVE_ATTEMPTS');
     }
-    // Questions live in the session's OWN snapshot — each session is a fully
+    // Questions live in the session's OWN snapshot - each session is a fully
     // independent paper. The global Soalan tab stays untouched (it is only the
     // legacy source for the primary session before any save).
-    var fresh = findSessionById_(session.id);
-    if (!fresh) return err_('Sesi tidak ditemui.');
-    sessionsSheet_().getRange(fresh.row, 13).setValue(JSON.stringify(clean));
+    var snapshotJson = JSON.stringify(clean);
+    sessionsSheet_().getRange(fresh.row, 13).setValue(snapshotJson);
+    // Reflect the post-write snapshot in the returned session info.
+    fresh.questionsJson = snapshotJson;
     return ok_({ questions: clean, questionCount: clean.length, sessionId: fresh.id, session: sessionInfo_(fresh) });
   } finally {
     lock.releaseLock();
@@ -1468,6 +1554,7 @@ function adminArchiveSession_(data) {
   try {
     var ss = getSpreadsheet_();
     sessionsSheet_();
+    var primaryBefore = str_(getActiveSession_().id);
     var active;
     if (requested) {
       active = findSessionById_(requested);
@@ -1486,9 +1573,11 @@ function adminArchiveSession_(data) {
     var oldAttemptCount = 0;
     var attemptsSh = getSheet_(SHEETS.ATTEMPTS);
     attempts.forEach(function (a) {
-      if ((a.sessionId || active.id) !== active.id) return;
+      // Untagged legacy rows belong to the primary session only.
+      var attemptSession = str_(a.sessionId) || primaryBefore;
+      if (attemptSession !== active.id) return;
       oldAttemptCount += 1;
-      if (!a.sessionId) untaggedAttemptRows.push(a.row);
+      if (!str_(a.sessionId)) untaggedAttemptRows.push(a.row);
       if (!attemptIsUsed_(a.used)) {
         var exp = Date.parse(a.expires);
         if (!isNaN(exp) && exp > now) openAttempts.push(a);
@@ -1503,8 +1592,13 @@ function adminArchiveSession_(data) {
 
     var subs = readSubmissions_();
     var oldSubmissionCount = 0;
+    var untaggedSubmissionRows = [];
     subs.forEach(function (s) {
-      if ((s.sessionId || active.id) === active.id) oldSubmissionCount += 1;
+      // Untagged legacy rows belong to the primary session only.
+      var subSession = str_(s.sessionId) || primaryBefore;
+      if (subSession !== active.id) return;
+      oldSubmissionCount += 1;
+      if (!str_(s.sessionId)) untaggedSubmissionRows.push(s.row);
     });
 
     if (openAttempts.length) {
@@ -1513,12 +1607,13 @@ function adminArchiveSession_(data) {
       });
     }
     // Pin any legacy rows without session_id to the session being archived so
-    // they can never block a retake in the new session.
+    // they can never block a retake in the new session. Only the primary
+    // session owns untagged rows.
     untaggedAttemptRows.forEach(function (row) {
       attemptsSh.getRange(row, 8).setValue(active.id);
     });
-    readSubmissions_().forEach(function (s) {
-      if (!s.sessionId) getSheet_(SHEETS.SUBMISSIONS).getRange(s.row, 15).setValue(active.id);
+    untaggedSubmissionRows.forEach(function (row) {
+      getSheet_(SHEETS.SUBMISSIONS).getRange(row, 15).setValue(active.id);
     });
 
     var questions = resolvedArchive.questions;
@@ -1545,16 +1640,64 @@ function adminArchiveSession_(data) {
       accessCode: active.accessCode || ''
     };
     upsertSessionRecord_(oldSession, oldRow ? oldRow.row : null);
+    var settingsSh = ensureSheet_(ss, SHEETS.SETTINGS, ['key', 'value']);
 
-    // Explicit session archive: archive only — other active sessions are
-    // unaffected and no replacement session is created.
+    // Explicit session archive: archive only this session. If it was the
+    // primary, promote another active session; if none remains, create a
+    // replacement so the app always has a valid primary session.
     if (requested) {
       var archivedUpdated = findSessionById_(oldSession.id);
+      var activeSessionId = primaryBefore;
+      var replacementSession = null;
+      if (primaryBefore === oldSession.id) {
+        var others = sessionsBefore.filter(function (s) {
+          return s.id !== oldSession.id && s.status === 'aktif';
+        });
+        var promoted = null;
+        others.forEach(function (s) {
+          if (!promoted || String(s.createdAt || '').localeCompare(String(promoted.createdAt || '')) > 0) {
+            promoted = s;
+          }
+        });
+        if (promoted) {
+          activeSessionId = promoted.id;
+        } else {
+          var ids = sessionsBefore.map(function (s) { return s.id; });
+          if (ids.indexOf(oldSession.id) === -1) ids.push(oldSession.id);
+          var next = nextSessionIdentity_(ids);
+          replacementSession = {
+            id: next.id,
+            name: newNameInput || ('Sesi ' + next.number),
+            status: 'aktif',
+            createdAt: nowIso,
+            archivedAt: '',
+            kod: oldSession.kod,
+            subjek: oldSession.subjek,
+            semester: oldSession.semester,
+            mode: oldSession.mode,
+            maxTime: oldSession.maxTime,
+            totalMin: oldSession.totalMin,
+            arahan: oldSession.arahan,
+            questionsJson: '[]',
+            attemptCount: 0,
+            submissionCount: 0,
+            accessCode: generateAccessCode_(sessionsBefore)
+          };
+          upsertSessionRecord_(replacementSession, null);
+          activeSessionId = replacementSession.id;
+        }
+        writeSetting_(settingsSh, 'active_session_id', activeSessionId);
+      } else if (str_(getSettings_().active_session_id) !== primaryBefore) {
+        // Repair a stale setting while we hold the lock.
+        writeSetting_(settingsSh, 'active_session_id', primaryBefore);
+      }
       return ok_({
         archived: { id: oldSession.id, name: oldSession.name, status: 'arkib', archivedAt: nowIso },
         session: archivedUpdated ? sessionInfo_(archivedUpdated) : sessionInfo_(oldSession),
+        activeSessionId: activeSessionId,
+        replacementSession: replacementSession ? sessionInfo_(replacementSession) : null,
         activeAttemptsTerminated: openAttempts.length,
-        questionCount: 0
+        questionCount: questions.length
       });
     }
 
@@ -1589,12 +1732,12 @@ function adminArchiveSession_(data) {
     var qLast = qSh.getLastRow();
     if (qLast >= 2) qSh.getRange(2, 1, qLast - 1, QUESTION_HEADERS.length).clearContent();
 
-    var settingsSh = ensureSheet_(ss, SHEETS.SETTINGS, ['key', 'value']);
     writeSetting_(settingsSh, 'active_session_id', newSession.id);
 
     return ok_({
       archived: { id: oldSession.id, name: oldSession.name, status: 'arkib', archivedAt: nowIso },
       session: sessionInfo_(newSession),
+      activeSessionId: newSession.id,
       activeAttemptsTerminated: openAttempts.length,
       questionCount: 0
     });
@@ -1768,12 +1911,14 @@ function findAttemptByToken_(token) {
 function findAttemptByMatric_(matric, sessionId) {
   var values = readAttemptRows_();
   var target = str_(sessionId);
+  var primaryId = str_(getActiveSession_().id);
   var found = null;
   for (var i = 0; i < values.length; i++) {
     if (str_(values[i][1]).toUpperCase() !== matric) continue;
     var rowSession = values[i].length > 7 ? str_(values[i][7]) : '';
-    // Rows without a session_id are legacy rows that belong to the active session.
-    if (target && rowSession && rowSession !== target) continue;
+    // Rows without a session_id are legacy rows that belong to the primary session.
+    var effectiveSession = rowSession || primaryId;
+    if (target && effectiveSession !== target) continue;
     found = attemptFromRow_(values, i);
   }
   return found;
@@ -1970,7 +2115,7 @@ function ensureSessionAccessCodes_(ss) {
   rows.forEach(function (s) {
     if (str_(s.accessCode)) return;
     var code = generateAccessCode_(rows);
-    rows.forEach(function (other) { if (other !== s) other.accessCode = other.accessCode || ''; });
+    s.accessCode = code;
     sh.getRange(s.row, 16).setValue(code);
   });
 }
@@ -1986,10 +2131,15 @@ function ensureActiveSessionSetup_(ss, settingsSh) {
       if (sessions[i].id === activeId && sessions[i].status === 'aktif') active = sessions[i];
     }
   }
-  if (!active && !activeId) {
-    for (var j = sessions.length - 1; j >= 0; j--) {
-      if (sessions[j].status === 'aktif') { active = sessions[j]; break; }
-    }
+  // If the configured primary is missing or archived, fall back to the newest
+  // remaining active session before creating anything new.
+  if (!active) {
+    sessions.forEach(function (s) {
+      if (s.status !== 'aktif') return;
+      if (!active || String(s.createdAt || '').localeCompare(String(active.createdAt || '')) > 0) {
+        active = s;
+      }
+    });
   }
 
   var cfg = getConfig_();
@@ -2020,7 +2170,12 @@ function ensureActiveSessionSetup_(ss, settingsSh) {
     active = record;
   }
   writeSetting_(settingsSh, 'active_session_id', active.id);
-  updateSessionSnapshotFor_(active.id, cfg, questions);
+  // Seed a pre-multi-session primary row that has never been snapshotted.
+  // An existing snapshot (including an explicit '[]') is never overwritten, so
+  // re-running setup after editing questions cannot revert the paper.
+  if (!str_(active.questionsJson).trim()) {
+    updateSessionSnapshotFor_(active.id, cfg, questions);
+  }
   tagBlankAttemptSessions_(active.id);
   tagBlankSubmissionSessions_(active.id);
 }

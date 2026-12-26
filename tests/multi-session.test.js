@@ -139,6 +139,13 @@ function sesiCell(world, id, col) {
   return found[col - 1];
 }
 
+function settingValue(world, key) {
+  const sh = world.ss.getSheetByName('Settings');
+  const rows = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 2).getValues();
+  const found = rows.filter(function (r) { return String(r[0]).trim() === key; })[0];
+  return found ? found[1] : undefined;
+}
+
 const CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 
 /* ---------------------------- student flow ------------------------------- */
@@ -499,4 +506,265 @@ test('ensureSessionAccessCodes_ backfills unique codes on a legacy Sesi tab', ()
   world.ctx.ensureSessionAccessCodes_(world.ss);
   const after = world.ctx.readSessions_().map(function (s) { return s.accessCode; });
   assert.deepEqual(after, before);
+});
+
+/* ------------------------- regression fixes ------------------------------ */
+
+test('explicit archive of the primary promotes another active session', () => {
+  const world = buildWorld();
+  const res = adminCall(world, 'adminArchiveSession_', { sessionId: 'sesi-1' });
+  assert.equal(res.ok, true);
+  assert.equal(res.archived.id, 'sesi-1');
+  assert.equal(res.questionCount, 3, 'archived primary snapshot has the old questions');
+  assert.equal(res.activeSessionId, 'sesi-2');
+  assert.equal(settingValue(world, 'active_session_id'), 'sesi-2');
+  assert.equal(sesiCell(world, 'sesi-1', 3), 'arkib');
+
+  const boot = adminCall(world, 'adminBootstrap_', {});
+  assert.equal(boot.session.id, 'sesi-2');
+  assert.equal(boot.primarySession.id, 'sesi-2');
+  assert.equal(boot.primarySession.name, 'Kelas B');
+
+  // Legacy global code now resolves to the new primary (sesi-2) and its paper.
+  const start = call(world, 'startAttempt_', { matric: '123456', code: 'GLOBAL1' });
+  assert.equal(start.ok, true);
+  assert.equal(start.sessionId, 'sesi-2');
+  assert.equal(start.questions.length, 2);
+  // Archived primary's own code no longer resolves.
+  const old = call(world, 'startAttempt_', { matric: '654321', code: 'AAAA11' });
+  assert.equal(old.ok, false);
+  // Archived primary's snapshot is preserved.
+  const snap = JSON.parse(sesiCell(world, 'sesi-1', 13));
+  assert.equal(snap.length, 3);
+});
+
+test('explicit archive of the last active primary creates a replacement', () => {
+  const world = buildWorld({ sesiRows: [sesiRow({ id: 'sesi-1', name: 'Sesi Utama', accessCode: 'AAAA11' })] });
+  const res = adminCall(world, 'adminArchiveSession_', { sessionId: 'sesi-1' });
+  assert.equal(res.ok, true);
+  assert.equal(res.archived.id, 'sesi-1');
+  assert.equal(res.activeSessionId, 'sesi-2');
+  assert.ok(res.replacementSession);
+  assert.equal(res.replacementSession.id, 'sesi-2');
+  assert.equal(res.replacementSession.status, 'aktif');
+  assert.equal(res.replacementSession.name, 'Sesi 2');
+  assert.equal(res.replacementSession.questionCount, 0);
+  assert.match(res.replacementSession.accessCode, CODE_RE);
+  assert.equal(settingValue(world, 'active_session_id'), 'sesi-2');
+  assert.equal(sesiCell(world, 'sesi-1', 3), 'arkib');
+  assert.equal(sesiCell(world, 'sesi-2', 13), '[]');
+
+  const boot = adminCall(world, 'adminBootstrap_', {});
+  assert.equal(boot.session.id, 'sesi-2');
+  assert.equal(boot.primarySession.id, 'sesi-2');
+  const oldStart = call(world, 'startAttempt_', { matric: '123456', code: 'AAAA11' });
+  assert.equal(oldStart.ok, false);
+});
+
+test('explicit archive of a non-primary session leaves primary rows and blanks alone', () => {
+  const world = buildWorld();
+  world.ss.getSheetByName('Attempts').appendRow([
+    'tok-blank', '654321', new Date(NOW - MIN).toISOString(),
+    new Date(NOW + MIN).toISOString(), '', false, '', ''
+  ]);
+  world.ss.getSheetByName('Submissions').appendRow([
+    '2026-06-01T01:00:00.000Z', 'tok-old', '654321', 'Balqis Binti', 'Kelas A',
+    'KBT3013', 'Sistem Pengesahan', 'Sem 1', 15, 75, 2, 1, '5m 0s', '[]', '', 'practice'
+  ]);
+
+  const before = adminCall(world, 'adminBootstrap_', {});
+  const s1 = before.sessions.filter(function (s) { return s.id === 'sesi-1'; })[0];
+  const s2 = before.sessions.filter(function (s) { return s.id === 'sesi-2'; })[0];
+  assert.equal(s1.attemptCount, 1);
+  assert.equal(s1.activeAttempts, 1);
+  assert.equal(s1.submissionCount, 1);
+  assert.equal(s2.attemptCount, 0);
+  assert.equal(s2.activeAttempts, 0);
+  assert.equal(s2.submissionCount, 0);
+
+  const res = adminCall(world, 'adminArchiveSession_', { sessionId: 'sesi-2' });
+  assert.equal(res.ok, true, 'blank primary attempt must not block archiving sesi-2');
+  assert.equal(res.questionCount, 2);
+  assert.equal(attemptRows(world)[0][7], '', 'blank attempt row stays untagged');
+  assert.equal(submissionRows(world)[0][14], '', 'blank submission row stays untagged');
+
+  const bySession = adminCall(world, 'adminResults_', { sessionId: 'sesi-2' });
+  assert.equal(bySession.submissions.length, 0);
+  const primaryResults = adminCall(world, 'adminResults_', { sessionId: 'sesi-1' });
+  assert.equal(primaryResults.submissions.length, 1, 'legacy blank submission belongs to primary');
+});
+
+test('blank attempt rows belong only to the primary session', () => {
+  const world = buildWorld();
+  world.ss.getSheetByName('Attempts').appendRow([
+    'tok-blank', '123456', new Date(NOW - MIN).toISOString(),
+    new Date(NOW + MIN).toISOString(), '', false, '', ''
+  ]);
+  assert.equal(JSON.parse(JSON.stringify(world.ctx.countOpenAttemptsForSession_('sesi-1'))), 1);
+  assert.equal(JSON.parse(JSON.stringify(world.ctx.countOpenAttemptsForSession_('sesi-2'))), 0);
+  const foundOther = world.ctx.findAttemptByMatric_('123456', 'sesi-2');
+  assert.equal(foundOther, null);
+  const foundPrimary = JSON.parse(JSON.stringify(world.ctx.findAttemptByMatric_('123456', 'sesi-1')));
+  assert.equal(foundPrimary.token, 'tok-blank');
+
+  const fresh = call(world, 'startAttempt_', { matric: '123456', code: 'CLASSB' });
+  assert.equal(fresh.ok, true, 'blank primary attempt must not block a sesi-2 attempt');
+  assert.equal(fresh.resumed, false);
+  assert.equal(fresh.sessionId, 'sesi-2');
+  const legacy = call(world, 'startAttempt_', { matric: '123456', code: 'GLOBAL1' });
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.resumed, true);
+  assert.equal(legacy.token, 'tok-blank');
+  assert.equal(legacy.sessionId, 'sesi-1');
+});
+
+test('ensureActiveSessionSetup_ seeds an empty snapshot once and never clobbers edits', () => {
+  const world = buildWorld();
+  assert.equal(sesiCell(world, 'sesi-1', 13), '', 'starts without a snapshot');
+  world.ctx.setupTestData();
+  assert.equal(JSON.parse(sesiCell(world, 'sesi-1', 13)).length, 3, 'legacy Soalan seeded');
+  const saved = adminCall(world, 'adminSaveQuestions_', {
+    sessionId: 'sesi-1',
+    questions: [{ q: 'Kekal?', options: ['a', 'b', 'c', 'd'], correct: 1, explanation: '' }]
+  });
+  assert.equal(saved.ok, true);
+  world.ctx.setupTestData();
+  const after = adminCall(world, 'adminGetQuestions_', { sessionId: 'sesi-1' });
+  assert.equal(after.questionCount, 1);
+  assert.equal(after.questions[0].q, 'Kekal?');
+  const start = call(world, 'startAttempt_', { matric: '123456', code: 'GLOBAL1' });
+  assert.equal(start.ok, true);
+  assert.equal(start.questions.length, 1);
+  assert.equal(start.questions[0].q, 'Kekal?');
+});
+
+test('adminSaveQuestions_ response reflects the post-write question count', () => {
+  const world = buildWorld();
+  const one = adminCall(world, 'adminSaveQuestions_', {
+    sessionId: 'sesi-2',
+    questions: [{ q: 'Satu?', options: ['a', 'b', 'c', 'd'], correct: 0, explanation: '' }]
+  });
+  assert.equal(one.ok, true);
+  assert.equal(one.questionCount, 1);
+  assert.equal(one.session.questionCount, 1);
+  const zero = adminCall(world, 'adminSaveQuestions_', { sessionId: 'sesi-2', questions: [] });
+  assert.equal(zero.ok, true);
+  assert.equal(zero.questionCount, 0);
+  assert.equal(zero.session.questionCount, 0);
+});
+
+test('session list reports live attempt and submission counts', () => {
+  const world = buildWorld();
+  const start = call(world, 'startAttempt_', { matric: '123456', code: 'CLASSB' });
+  assert.equal(start.ok, true);
+  const mid = adminCall(world, 'adminBootstrap_', {});
+  const mid2 = mid.sessions.filter(function (s) { return s.id === 'sesi-2'; })[0];
+  assert.equal(mid2.attemptCount, 1);
+  assert.equal(mid2.activeAttempts, 1);
+  assert.equal(mid2.submissionCount, 0);
+  assert.equal(sesiCell(world, 'sesi-2', 14), 0, 'stored counter column is not used for live stats');
+  assert.equal(sesiCell(world, 'sesi-2', 15), 0);
+
+  const sub = call(world, 'submitAttempt_', {
+    token: start.token, matric: '123456', answers: [{ q: 0, selected: 1 }, { q: 1, selected: 0 }]
+  });
+  assert.equal(sub.ok, true);
+  const after = adminCall(world, 'adminBootstrap_', {});
+  const after2 = after.sessions.filter(function (s) { return s.id === 'sesi-2'; })[0];
+  assert.equal(after2.attemptCount, 1);
+  assert.equal(after2.submissionCount, 1);
+  assert.equal(after2.activeAttempts, 0);
+});
+
+test('primary session name follows rename and legacy archive newName', () => {
+  const world = buildWorld();
+  const renamed = adminCall(world, 'adminSaveSession_', { sessionId: 'sesi-1', name: 'Utama Baharu' });
+  assert.equal(renamed.ok, true);
+  let list = JSON.parse(JSON.stringify(world.ctx.sessionListForUi_()));
+  assert.equal(list.primary.name, 'Utama Baharu');
+  let boot = adminCall(world, 'adminBootstrap_', {});
+  assert.equal(boot.primarySession.name, 'Utama Baharu');
+
+  const arch = adminCall(world, 'adminArchiveSession_', { newName: 'Sesi Oktober' });
+  assert.equal(arch.ok, true);
+  assert.equal(arch.archived.id, 'sesi-1');
+  assert.equal(arch.session.id, 'sesi-3');
+  assert.equal(arch.session.name, 'Sesi Oktober');
+  assert.equal(settingValue(world, 'active_session_id'), 'sesi-3');
+  boot = adminCall(world, 'adminBootstrap_', {});
+  assert.equal(boot.session.id, 'sesi-3');
+  assert.equal(boot.session.name, 'Sesi Oktober');
+  assert.equal(boot.primarySession.id, 'sesi-3');
+  assert.equal(boot.primarySession.name, 'Sesi Oktober');
+});
+
+test('session codes cannot collide with global or roster codes', () => {
+  const world = buildWorld();
+  const globalClash = adminCall(world, 'adminCreateSession_', { name: 'X', accessCode: 'GLOBAL1' });
+  assert.equal(globalClash.ok, false);
+  assert.equal(globalClash.code, 'CODE_TAKEN');
+  const rosterClash = adminCall(world, 'adminCreateSession_', { name: 'X', accessCode: 'AB123' });
+  assert.equal(rosterClash.ok, false);
+  assert.equal(rosterClash.code, 'CODE_TAKEN');
+  const saveClash = adminCall(world, 'adminSaveSession_', { sessionId: 'sesi-2', accessCode: 'GLOBAL1' });
+  assert.equal(saveClash.ok, false);
+  assert.equal(saveClash.code, 'CODE_TAKEN');
+
+  const settingsClash = adminCall(world, 'adminSaveSettings_', {
+    settings: { access_code: 'CLASSB', code_mode: 'shared', require_roster: true }
+  });
+  assert.equal(settingsClash.ok, false);
+  assert.equal(settingsClash.code, 'CODE_TAKEN');
+  assert.equal(settingValue(world, 'access_code'), 'GLOBAL1', 'global code unchanged');
+
+  const rosterSessionClash = adminCall(world, 'adminSaveRoster_', {
+    roster: [{ matric: '123456', name: 'Ali', className: 'Kelas A', code: 'CLASSB', active: true }]
+  });
+  assert.equal(rosterSessionClash.ok, false);
+  assert.equal(rosterSessionClash.code, 'CODE_TAKEN');
+});
+
+test('archived sessions reject config, question and session edits', () => {
+  const world = buildWorld();
+  const arch = adminCall(world, 'adminArchiveSession_', { sessionId: 'sesi-2' });
+  assert.equal(arch.ok, true);
+  const cfg = adminCall(world, 'adminSaveConfig_', {
+    sessionId: 'sesi-2',
+    config: { kod: 'X', subjek: 'Y', semester: 'Z', mode: 'exam', max_time: 30, total_min: 10, arahan: '' }
+  });
+  assert.equal(cfg.ok, false);
+  assert.match(cfg.error, /arkib/i);
+  const q = adminCall(world, 'adminSaveQuestions_', {
+    sessionId: 'sesi-2',
+    questions: [{ q: 'Baru?', options: ['a', 'b', 'c', 'd'], correct: 0, explanation: '' }]
+  });
+  assert.equal(q.ok, false);
+  assert.match(q.error, /arkib/i);
+  const s = adminCall(world, 'adminSaveSession_', { sessionId: 'sesi-2', name: 'Tukar' });
+  assert.equal(s.ok, false);
+  assert.match(s.error, /arkib/i);
+  assert.equal(sesiCell(world, 'sesi-2', 2), 'Kelas B');
+  assert.equal(sesiCell(world, 'sesi-2', 6), 'KBT9999');
+  assert.equal(sesiCell(world, 'sesi-2', 3), 'arkib');
+});
+
+test('public login config previews another active session when primary paper is empty', () => {
+  const rows = [
+    sesiRow({ id: 'sesi-1', name: 'Sesi Utama', questionsJson: '[]', accessCode: 'AAAA11' }),
+    sesiRow({
+      id: 'sesi-2', name: 'Kelas B', questionsJson: JSON.stringify(SESI2_QUESTIONS),
+      accessCode: 'CLASSB', mode: 'exam', maxTime: 90, totalMin: 20, kod: 'KBT9999', subjek: 'Ujian Kelas B'
+    })
+  ];
+  const world = buildWorld({ sesiRows: rows });
+  const pub = call(world, 'publicConfigAction_', {});
+  assert.equal(pub.ok, true);
+  assert.equal(pub.questionCount, 2);
+  assert.equal(pub.config.kod, 'KBT9999');
+  assert.equal(pub.activeSessions, 2);
+  const blocked = call(world, 'startAttempt_', { matric: '123456', code: 'GLOBAL1' });
+  assert.equal(blocked.ok, false);
+  const okStart = call(world, 'startAttempt_', { matric: '123456', code: 'CLASSB' });
+  assert.equal(okStart.ok, true);
+  assert.equal(okStart.questions.length, 2);
 });

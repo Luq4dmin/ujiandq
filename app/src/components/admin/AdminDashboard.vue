@@ -369,12 +369,18 @@ async function saveConfig() {
     const response = await api.adminSaveConfig(props.token, payload, selectedSessionId.value);
     setSavedConfig(response.config || payload);
     const sid = String(response.sessionId || selectedSessionId.value);
-    const idx = sessions.value.findIndex((item) => item && item.id === sid);
-    if (idx !== -1) {
-      sessions.value[idx] = { ...sessions.value[idx], config: response.config || configSnapshot(config) };
-    }
-    if (response.session && response.session.id === activeSessionId.value) {
-      setSessionState(response.session);
+    if (response.session) {
+      const idx = sessions.value.findIndex((item) => item && item.id === sid);
+      if (idx !== -1) {
+        const { status, statusRaw, ...rest } = response.session;
+        sessions.value[idx] = { ...sessions.value[idx], ...rest };
+      }
+      if (response.session.id === activeSessionId.value) setSessionState(response.session);
+    } else {
+      const idx = sessions.value.findIndex((item) => item && item.id === sid);
+      if (idx !== -1) {
+        sessions.value[idx] = { ...sessions.value[idx], config: response.config || configSnapshot(config) };
+      }
     }
     toastSuccess(`Konfigurasi sesi "${selectedSession.value?.name || sid}" berjaya disimpan.`);
   } catch (error) {
@@ -488,14 +494,10 @@ async function refreshBootstrapData() {
 }
 
 // Session created / renamed / archived in the Sesi tab. Sessions carry their
-// own config, so refresh the bootstrap quietly (no toast — the Sesi tab toasts).
+// own config, so refresh the bootstrap quietly (no toast - the Sesi tab toasts).
+// The Sesi tab has already confirmed discarding any unsaved changes before
+// mutating on the server, so don't ask a second time here.
 async function onSessionsChanged() {
-  if (
-    anyDirty.value &&
-    !window.confirm('Terdapat perubahan yang belum disimpan. Menyegarkan data sesi akan membuangnya. Teruskan?')
-  ) {
-    return;
-  }
   try {
     await refreshBootstrapData();
   } catch (error) {
@@ -505,16 +507,43 @@ async function onSessionsChanged() {
 
 async function onArchived(response) {
   const archived = response && response.archived;
-  const next = response && response.session;
+  const wasPrimary = !!archived && archived.id === activeSessionId.value;
+  const replacement =
+    (response && response.replacementSession) ||
+    (response &&
+    response.session &&
+    response.archived &&
+    response.session.id !== response.archived.id &&
+    response.session.status !== 'arkib'
+      ? response.session
+      : null);
+  let promoted = null;
   if (archived) syncSessionList(archived);
-  if (next) {
-    session.value = { ...next };
-    syncSessionList(next);
+  if (replacement) {
+    session.value = { ...replacement };
+    primarySession.value = { ...replacement };
+    syncSessionList(replacement);
+    toastSuccess(
+      `Sesi "${archived?.name || 'Semasa'}" diarkibkan. Sesi baharu "${replacement.name || 'Baharu'}" dimulakan dengan set soalan kosong.`,
+      5200
+    );
+  } else if (archived) {
+    if (wasPrimary && response && response.activeSessionId && response.activeSessionId !== archived.id) {
+      promoted = sessions.value.find((item) => item && item.id === response.activeSessionId) || null;
+      if (promoted) {
+        session.value = { ...promoted, activeAttempts: 0 };
+        primarySession.value = { ...promoted };
+      }
+      toastSuccess(
+        promoted
+          ? `Sesi "${archived.name || archived.id || 'Semasa'}" diarkibkan. Peranan utama dipindahkan kepada "${promoted.name || promoted.id}".`
+          : `Sesi "${archived.name || archived.id || 'Semasa'}" diarkibkan.`,
+        promoted ? 5200 : 3600
+      );
+    } else {
+      toastSuccess(`Sesi "${archived.name || archived.id || 'Semasa'}" diarkibkan.`, 3600);
+    }
   }
-  toastSuccess(
-    `Sesi "${archived?.name || 'Semasa'}" diarkibkan. Sesi baharu "${next?.name || 'Baharu'}" dimulakan dengan set soalan kosong.`,
-    5200
-  );
   if (Number(response?.activeAttemptsTerminated || 0) > 0) {
     toastInfo(
       `${response.activeAttemptsTerminated} percubaan aktif ditamatkan tanpa markah semasa sesi diarkibkan.`,
@@ -865,7 +894,8 @@ onBeforeUnmount(() => {
         :dirty="configDirty"
         :saving="savingConfig"
         :token="token"
-        :session="session"
+        :session="selectedSession"
+        :primary-session="primarySession"
         :sessions="sessions"
         :question-count="selectedQuestionCount"
         @save="saveConfig"
@@ -881,6 +911,7 @@ onBeforeUnmount(() => {
         :sessions="sessions"
         :session="session"
         :primary-session="primarySession"
+        :dirty="anyDirty"
         @changed="onSessionsChanged"
         @auth-error="handleAuthError"
       />

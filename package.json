@@ -1,6 +1,6 @@
 {
   "name": "ujiandq",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Test harness for UjianDQ. Backend pure-logic unit tests (apps-script/Code.gs loaded in a vm sandbox). Frontend lives in app/.",
   "scripts": {
